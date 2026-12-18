@@ -9,4 +9,5 @@ dist/
 /scratch/
 .DS_Store
 .claude/
-results/test-report.json
+.demo/
+*.tsbuildinfo

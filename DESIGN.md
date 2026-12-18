@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 7 and the test plan for properties 1 to 9 (milestones 1 to 6). Stretch goals (merge-on-read delete files, partition evolution) are not built.
+Status: approved 2026-12-18. Built: sections 2 to 10 and the test plan for properties 1 to 9 (milestones 1 to 7). Stretch goals (merge-on-read delete files, partition evolution) are not built.
 
 ---
 
@@ -345,7 +345,7 @@ Datasets are synthetic and seeded, behind one switch (`--dataset trips|payments|
 
 ## 10. API and dashboard
 
-**API (FastAPI)**, thin: read-only views (`/tables`, `/snapshots`, `/snapshots/{id}/files`, `/diff?from=&to=`, `/plan?filter=`, `/schemas`, `/results`), demo drivers (`POST /lab/writers`, `POST /lab/crash`, `POST /demo/reset?dataset=`), and a WebSocket stream of commit, conflict and retry events from the library's event hook. No table logic lives in the API.
+**API (FastAPI, `api/app.py`)**, thin: it calls the library and returns what it returns. Read-only views per dataset: `GET /api/datasets`, `/api/{name}/summary`, `/snapshots`, `/files?snapshot_id=`, `/diff?from_id=&to_id=`, `/plan?filter=&snapshot_id=`, `/schemas`, plus `/api/results` (the test report and `bench-*.json` files) and `/api/meta`. Demo drivers: `POST /api/demo/reset?dataset=`, `/api/{name}/append`, `/delete`, `/upsert`, `/schema`, `/compact`, `/rollback`, `/expire`, `/gc`, `/lab/writers` (N real threads appending at once) and `/lab/crash` (a writer killed just before or just after its k-th write, through `FaultyStore`). A WebSocket (`/api/ws`) streams commit, conflict, retry and GC events from the library's listener hook. Tables live under `.demo/` (`FLOE_DEMO_DIR`). No table logic lives in the API.
 
 **Dashboard (React, Vite, TypeScript)**, one page: header with wordmark, tagline, dataset switcher and theme toggle (ice-blue accent); snapshot timeline with click-to-time-travel and two-point diff; file layout by partition and size; scan-plan funnel; concurrency lab with live events and a crash button; schema history; safety panel; a 90-second scripted demo mode. Every number comes from the API or a `results/` file.
 
