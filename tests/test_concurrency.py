@@ -13,14 +13,17 @@ import os
 import random
 import threading
 
+import pyarrow as pa
 import pytest
 
 from floe import CommitConflict, Crash, LocalStore, Table
+from floe.ops import delete_op, upsert_op
 from floe.sim import FaultRates, Scheduler
 
 from conftest import TRIPS_SCHEMA, count_examples
 from workloads import (
     ACKED,
+    ROWS_PER_BATCH,
     Log,
     attempt,
     batch_table,
@@ -66,9 +69,46 @@ def deleter(store, sched, name, candidates, n, log):
         t = open_table(store, sched, name)
         for _ in range(n):
             b = rng.choice(candidates)
+            planned = rng.random() < 0.5  # Table.delete with a filter, or the raw primitive
+
+            def op(b=b, planned=planned):
+                if planned:
+                    f = f"trip_id >= {b * 1000} and trip_id <= {b * 1000 + 999}"
+                    return t.commit(delete_op(f, detail={"batch": b}))
+                return t.commit(delete_batch_op(b))
+
             for _try in range(3):  # re-plan from scratch on conflict, as a caller would
-                if attempt(log, "delete", b, lambda b=b: t.commit(delete_batch_op(b))) != "failed":
+                if attempt(log, "delete", b, op) != "failed":
                     break
+
+    return run
+
+
+def upserter(store, sched, name, candidates, n, log):
+    """Upsert whole batches, existing or new. A batch must never end up twice."""
+    rng = random.Random(sched.writer_seed(name))
+
+    def run():
+        t = open_table(store, sched, name)
+        for _ in range(n):
+            b = rng.choice(candidates)
+            data = batch_table(b).set_column(2, "zone", pa.array([f"u{b % 3}"] * ROWS_PER_BATCH))
+
+            def op(b=b, data=data):
+                return t.commit(upsert_op(data, ["trip_id"], detail={"batch": b}))
+
+            for _try in range(3):
+                if attempt(log, "upsert", b, op) != "failed":
+                    break
+
+    return run
+
+
+def schema_changer(store, sched, name, n, log):
+    def run():
+        t = open_table(store, sched, name)
+        for i in range(n):
+            attempt(log, "schema", None, lambda i=i: t.add_column(f"c{i}", "int"))
 
     return run
 
@@ -153,6 +193,13 @@ def run_mixed(seed: int):
         ("del", lambda log: deleter(store, sched, "del", all_batches, rng.randint(1, 3), log)),
         ("cmp", lambda log: compactor(store, sched, "cmp", rng.randint(1, 2), log)),
         ("rb", lambda log: rollbacker(store, sched, "rb", rng.randint(0, 2), log)),
+        (
+            "ups",
+            lambda log: upserter(
+                store, sched, "ups", all_batches + [900, 901], rng.randint(0, 2), log
+            ),
+        ),
+        ("sch", lambda log: schema_changer(store, sched, "sch", rng.randint(0, 2), log)),
     ]:
         log = Log()
         logs.append(log)

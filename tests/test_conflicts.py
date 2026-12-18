@@ -2,12 +2,13 @@
 
 ``race`` lets operation B commit at the worst moment for operation A: after A
 has prepared and written everything, just before A claims its version.
-Rows for schema changes and expiry are tested with those operations in
-milestones 5 and 6.
+Rows for expiry are tested with that operation in milestone 6.
 """
 
 from __future__ import annotations
 
+import pyarrow as pa
+import pyarrow.compute  # noqa: F401  (pa.compute in assertions)
 import pytest
 
 from floe import CommitConflict, LogicalClock, SimStore, Table
@@ -173,3 +174,113 @@ def test_rewrite_rejects_unknown_kind():
 
     with pytest.raises(ValueError):
         RewriteFilesOp("append", lambda ctx, base: ([], []))
+
+
+# Schema changes (milestone 5) --------------------------------------------------
+
+ADD_COL = lambda name: lambda t: t.add_column(name, "int")  # noqa: E731
+
+
+def TABLE_DELETE(n):
+    return lambda t: t.delete(f"trip_id >= {n * 1000} and trip_id <= {n * 1000 + 999}")
+
+
+def UPSERT(n, zone):
+    data = batch_table(n).set_column(2, "zone", pa.array([zone] * 6))
+    return lambda t: t.upsert(data, "trip_id")
+
+
+def test_append_vs_schema_change_rebases_and_reads_by_id():
+    store = fresh()
+    r = race(store, APPEND(3), ADD_COL("tip"))
+    assert r.attempts == 2
+    t = Table.load(store)
+    assert t.schema.names[-1] == "tip"
+    assert rows(store) == batch_rows(1) | batch_rows(2) | batch_rows(3)
+    assert set(t.to_arrow().column("tip").to_pylist()) == {None}
+
+
+def test_append_vs_drop_of_its_column_rebases():
+    store = fresh()
+    race(store, APPEND(3), lambda t: t.drop_column("fare"))
+    t = Table.load(store)
+    assert "fare" not in t.schema.names
+    assert rows(store) == batch_rows(1) | batch_rows(2) | batch_rows(3)
+
+
+@pytest.mark.parametrize("loser", [TABLE_DELETE(1), UPSERT(1, "zq")], ids=["delete", "upsert"])
+def test_row_level_vs_schema_change_conflicts(loser):
+    store = fresh()
+    with pytest.raises(CommitConflict):
+        race(store, loser, ADD_COL("tip"))
+    assert rows(store) == batch_rows(1) | batch_rows(2)
+
+
+def test_schema_vs_schema_conflicts():
+    store = fresh()
+    with pytest.raises(CommitConflict):
+        race(store, ADD_COL("a"), ADD_COL("b"))
+    assert Table.load(store).schema.names[-1] == "b"
+
+
+@pytest.mark.parametrize(
+    "winner", [APPEND(3), DELETE(1), COMPACT], ids=["append", "delete", "compact"]
+)
+def test_schema_vs_data_ops_rebases(winner):
+    store = fresh()
+    r = race(store, ADD_COL("tip"), winner)
+    assert r.attempts == 2
+    assert Table.load(store).schema.names[-1] == "tip"
+
+
+def test_compaction_vs_schema_change_rebases():
+    store = fresh()
+    race(store, COMPACT, ADD_COL("tip"))
+    assert rows(store) == batch_rows(1) | batch_rows(2)
+
+
+# Planned deletes and upserts (milestone 5) -----------------------------------------
+
+
+def test_table_delete_vs_append_of_matching_rows_conflicts():
+    store = fresh()
+    with pytest.raises(CommitConflict):
+        race(store, TABLE_DELETE(3), APPEND(3))
+    assert batch_rows(3) <= rows(store)
+
+
+def test_table_delete_vs_append_of_other_rows_rebases_using_stats():
+    # B's file is ruled out by its trip_id stats, so A rebases instead of failing.
+    store = fresh()
+    r = race(store, TABLE_DELETE(1), APPEND(3))
+    assert r.attempts == 2
+    assert rows(store) == batch_rows(2) | batch_rows(3)
+
+
+def test_upsert_vs_append_of_same_keys_conflicts():
+    # Without the check, the table would end with two rows per key.
+    store = fresh()
+    with pytest.raises(CommitConflict):
+        race(store, UPSERT(3, "zq"), APPEND(3))
+    t = Table.load(store).to_arrow()
+    assert sorted(t.column("trip_id").to_pylist()) == sorted(
+        batch_rows(1) | batch_rows(2) | batch_rows(3)
+    )
+
+
+def test_upsert_vs_upsert_of_same_keys_conflicts():
+    store = fresh()
+    with pytest.raises(CommitConflict):
+        race(store, UPSERT(1, "za"), UPSERT(1, "zb"))
+    t = Table.load(store).to_arrow()
+    assert len(t) == 12 and t.filter(pa.compute.equal(t["zone"], "zb")).num_rows == 6
+
+
+def test_upsert_vs_append_of_other_keys_rebases():
+    store = fresh()
+    r = race(store, UPSERT(1, "zq"), APPEND(3))
+    assert r.attempts == 2
+    t = Table.load(store).to_arrow()
+    assert sorted(t.column("trip_id").to_pylist()) == sorted(
+        batch_rows(1) | batch_rows(2) | batch_rows(3)
+    )

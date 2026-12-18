@@ -6,7 +6,9 @@ Properties covered here (numbering from DESIGN.md section 8.2):
    fresh reader must see exactly the old or the new oracle state, and which one
    must agree with whether the version was claimed.
 2. Isolation (sequential part): a pinned reader keeps returning its snapshot.
-4. Model equivalence: after every step the table equals the oracle.
+4. Model equivalence: after every step the table equals the oracle. Steps
+   include append, delete (planned with pruning, and the full-scan rewrite
+   primitive), upsert, overwrite, compaction and rollback.
 5. Time travel: every snapshot, by id and by timestamp, equals oracle state k.
 
 Runs on the simulated store and on the real filesystem.
@@ -106,7 +108,18 @@ class TableMachine(RuleBasedStateMachine):
                 pa.Table.from_pylist(rows, schema=TRIPS_SCHEMA), max_rows_per_file=split
             )
         if kind == "delete":
+            return self.table.delete(arg.floe(), max_rows_per_file=8)
+        if kind == "delete_raw":  # the RewriteFiles primitive with a full-scan plan
             return self.table.commit(delete_where_op(arg))
+        if kind == "upsert":
+            return self.table.upsert(
+                pa.Table.from_pylist(arg, schema=TRIPS_SCHEMA), "trip_id", max_rows_per_file=6
+            )
+        if kind == "overwrite":
+            pred, rows = arg
+            return self.table.overwrite(
+                pred.floe(), pa.Table.from_pylist(rows, schema=TRIPS_SCHEMA)
+            )
         if kind == "compact":
             return self.table.commit(compact_op())
         if kind == "rollback":
@@ -116,8 +129,13 @@ class TableMachine(RuleBasedStateMachine):
     def _model(self, kind, arg):
         if kind == "append":
             return self.oracle.append(arg[0])
-        if kind == "delete":
+        if kind in ("delete", "delete_raw"):
             return self.oracle.delete(lambda r: matches_py(arg, r))
+        if kind == "upsert":
+            return self.oracle.upsert(arg, ["trip_id"])
+        if kind == "overwrite":
+            pred, rows = arg
+            return self.oracle.overwrite(lambda r: matches_py(pred, r), rows)
         if kind == "compact":
             return self.oracle.compact()
         if kind == "rollback":
@@ -142,6 +160,33 @@ class TableMachine(RuleBasedStateMachine):
     def delete(self, pred):
         self._do("delete", pred)
 
+    @rule(pred=predicates())
+    def delete_raw(self, pred):
+        self._do("delete_raw", pred)
+
+    def upsert_rows(self, data):
+        """Rows for an upsert: some existing trip ids (replaced) and some new ones."""
+        existing = sorted({r["trip_id"] for r in self.oracle.current})
+        old = data.draw(
+            st.lists(st.sampled_from(existing), unique=True, max_size=8)
+            if existing
+            else st.just([]),
+            label="replaced ids",
+        )
+        values = data.draw(st.lists(row_values(), min_size=len(old), max_size=len(old) + 6))
+        rows = [{"trip_id": tid, **v} for tid, v in zip(old, values, strict=False)]
+        return rows + self.make_rows(values[len(old) :])
+
+    @rule(data=st.data())
+    def upsert(self, data):
+        rows = self.upsert_rows(data)
+        if rows:
+            self._do("upsert", rows)
+
+    @rule(pred=predicates(), values=st.lists(row_values(), max_size=10))
+    def overwrite(self, pred, values):
+        self._do("overwrite", (pred, self.make_rows(values)))
+
     @precondition(lambda self: self.snap_ids)
     @rule()
     def compact(self):
@@ -154,7 +199,7 @@ class TableMachine(RuleBasedStateMachine):
 
     @rule(
         data=st.data(),
-        kind=st.sampled_from(["append", "delete", "compact", "rollback"]),
+        kind=st.sampled_from(["append", "delete", "upsert", "compact", "rollback"]),
         fault=st.sampled_from([Fault.CRASH, Fault.CRASH_AFTER]),
         at=st.integers(1, 24),
     )
@@ -164,6 +209,10 @@ class TableMachine(RuleBasedStateMachine):
             arg = (self.make_rows(data.draw(st.lists(row_values(), min_size=1, max_size=10))), 4)
         elif kind == "delete":
             arg = data.draw(predicates())
+        elif kind == "upsert":
+            arg = self.upsert_rows(data)
+            if not arg:
+                return
         elif kind == "rollback":
             if not self.snap_ids:
                 return

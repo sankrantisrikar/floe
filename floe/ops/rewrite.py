@@ -33,7 +33,7 @@ class RewriteFilesOp(Operation):
         self.kind = kind
         self.plan = plan
         self.may_match = may_match
-        self.detail = dict(detail or {})
+        self.detail = detail if detail is not None else {}  # plan() may fill it in
         self.removed: list[DataFile] = []
         self.added: list[DataFile] = []
 

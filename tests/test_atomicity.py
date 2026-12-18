@@ -44,6 +44,7 @@ def build(kind_store, tmp_path, name):
 
 
 DELETE_PRED = Cmp("trip_id", "<", 115)
+UPSERT_ROWS = trips(110, 10).set_column(2, "zone", pa.array(["zU"] * 10))  # 110-119 exist
 
 OPS = {
     "append": (
@@ -53,6 +54,18 @@ OPS = {
     "delete": (
         lambda t, snaps: t.commit(delete_where_op(DELETE_PRED)),
         lambda o: o.delete(lambda r: matches_py(DELETE_PRED, r)),
+    ),
+    "table-delete": (
+        lambda t, snaps: t.delete(DELETE_PRED.floe(), max_rows_per_file=7),
+        lambda o: o.delete(lambda r: matches_py(DELETE_PRED, r)),
+    ),
+    "upsert": (
+        lambda t, snaps: t.upsert(UPSERT_ROWS, "trip_id", max_rows_per_file=7),
+        lambda o: o.upsert(UPSERT_ROWS.to_pylist(), ["trip_id"]),
+    ),
+    "schema": (
+        lambda t, snaps: t.alter(("rename", "fare", "price"), ("add", "tip", "int")),
+        lambda o: (o.schema(("rename", "fare", "price")), o.schema(("add", "tip"))),
     ),
     "compact": (lambda t, snaps: t.commit(compact_op()), lambda o: o.compact()),
     "rollback": (lambda t, snaps: t.rollback_to(snaps[0]), lambda o: o.rollback(0)),
@@ -74,7 +87,7 @@ def test_crash_at_every_operation(kind_store, kind, fault, tmp_path):
     n0 = store.op_count
     run(t, snaps)
     n_ops = store.op_count - n0
-    assert n_ops >= 7
+    assert n_ops >= 6
 
     outcomes = []
     for k in range(1, n_ops + 1):
@@ -104,7 +117,7 @@ def test_crash_at_every_operation(kind_store, kind, fault, tmp_path):
         )
         outcomes.append(claimed)
 
-        after.append(trips(900, 3))  # the table keeps working
+        after.append(trips(900, 3).select(["trip_id", "pickup_ts"]))  # the table keeps working
         assert Table.load(store, seed=4, clock=clock).version == after.version
         count_examples(1)
 

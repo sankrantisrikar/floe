@@ -4,9 +4,16 @@ Every entry is a real failure produced by a test in this repository, with the se
 
 ## Library bugs
 
-### Milestones 1 to 4: none found
+### 1. Appending a list of dicts silently dropped unknown columns (milestone 1 code, found in milestone 5)
 
-The milestone 1 to 4 suites passed against the library on their first full runs, so they have not yet found a library bug. Every failure seen while building milestone 3 was a bug in a new test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
+- **Found by:** `tests/test_schema.py::test_append_of_dropped_column_is_rejected`, on its first run. Deterministic, no seed needed.
+- **Symptom:** after `drop_column("tip")`, `table.append([{"trip_id": 1, ..., "tip": 1}])` succeeded and stored the row without `tip`. The test expected a `SchemaError`, which is what an Arrow table with the same extra column already raised.
+- **Cause:** `Table.append` turned a list of dicts into Arrow with `pa.Table.from_pylist(rows, schema=...)`, which ignores keys that are not in the schema. The check for unknown columns in `schema.conform` never saw them.
+- **Fix:** `Table._rows` compares the dict keys with the schema and raises `SchemaError` naming the unknown columns, for append, upsert and overwrite.
+
+### Milestones 1 to 4
+
+The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
 
 ## Test sensitivity checks
 
@@ -28,6 +35,13 @@ The milestone 1 to 4 suites passed against the library on their first full runs,
 All 10 were caught. The two pruning mutants were added in milestone 4 and checked against the whole suite on their own. A mutant that no test catches would be listed here as a gap.
 
 ## Weaknesses found in the tests themselves
+
+### History checker modelled rows as a set (milestone 5)
+
+- **Found by:** `tests/test_concurrency.py::test_mixed_workload_matches_serial_replay`, seed 1000003 (`FLOE_SEED=1000003 uv run pytest tests/test_concurrency.py -k replay -s`), right after upserts were added to the workload.
+- **Symptom:** "v13 (append batch 101) has 54 rows, model has 48", with six duplicate row ids.
+- **Cause:** an upsert inserted batch 101, then an append of batch 101 committed after it. In that serial order the table really does hold the batch twice: an append is not idempotent. The checker kept row ids as a set, so it could not represent the correct answer. The library was right.
+- **Fix:** the checker keeps a multiset (`Counter`) of row ids. Appends add one copy per row, upserts set each matching key to exactly one copy, deletes remove all copies. Duplicates that the serial order does not explain still fail the check.
 
 ### Pruning property missed a projection bug at the default profile (milestone 4)
 

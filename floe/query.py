@@ -55,6 +55,20 @@ def filter_rows(t: pa.Table, e: Expr, schema: Schema, *, keep: bool = True) -> p
         con.close()
 
 
+def anti_join(t: pa.Table, keys: pa.Table, key: list[str], schema: Schema) -> pa.Table:
+    """Rows of ``t`` whose key is not in ``keys``. Rows with a NULL key always stay."""
+    cols = ", ".join("f." + quote_ident(n) for n in t.column_names)
+    on = " AND ".join(f"f.{quote_ident(k)} = k.{quote_ident(k)}" for k in key)
+    con = _connect()
+    try:
+        con.register("f", t)
+        con.register("k", keys)
+        out = con.sql(f"SELECT {cols} FROM f ANTI JOIN k ON {on}")
+        return _restore(out.to_arrow_table(), schema)
+    finally:
+        con.close()
+
+
 def run_sql(tables: dict[str, pa.Table], sql: str, params: list[Any] | None = None) -> pa.Table:
     """Run ``sql`` with each Arrow table registered under its name."""
     con = _connect()

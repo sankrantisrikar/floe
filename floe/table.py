@@ -11,7 +11,7 @@ import pyarrow as pa
 from .clock import Clock
 from .commit import CommitResult, Operation, claim, run_commit
 from .env import Env, Listener
-from .errors import TableExists
+from .errors import SchemaError, TableExists
 from .expr import TRUE, Expr, refs
 from .io import read_data_file
 from .log import load_latest
@@ -25,7 +25,7 @@ from .metadata import (
     dumps,
     metadata_path,
 )
-from .ops import AppendOp, RollbackOp
+from .ops import AppendOp, RollbackOp, SchemaChangeOp, delete_op, overwrite_op, upsert_op
 from .partition import PartitionSpec
 from .plan import ScanPlan, plan_scan
 from .query import filter_rows, run_sql
@@ -159,12 +159,74 @@ class Table:
         max_rows_per_file: int | None = None,
     ) -> CommitResult:
         """Append rows. ``detail`` is stored with the commit, for audit and tests."""
-        if isinstance(data, list):
-            data = pa.Table.from_pylist(data, schema=self.refresh().schema.to_arrow())
+        data = self._rows(data)
         kw: dict[str, Any] = {"detail": detail}
         if max_rows_per_file is not None:
             kw["max_rows_per_file"] = max_rows_per_file
         return self.commit(AppendOp(data, **kw))
+
+    def _rows(self, data: pa.Table | list[dict[str, Any]]) -> pa.Table:
+        if isinstance(data, list):
+            schema = self.refresh().schema
+            known = set(schema.names)
+            unknown = sorted({k for row in data for k in row} - known)
+            if unknown:
+                # pa.Table.from_pylist would silently drop these keys.
+                raise SchemaError(f"columns not in table schema: {unknown}")
+            return pa.Table.from_pylist(data, schema=schema.to_arrow())
+        return data
+
+    def _kw(self, max_rows_per_file: int | None) -> dict[str, Any]:
+        return {} if max_rows_per_file is None else {"max_rows_per_file": max_rows_per_file}
+
+    def delete(self, filter: Expr | str, *, max_rows_per_file: int | None = None) -> CommitResult:
+        """Copy-on-write delete of every row where ``filter`` is TRUE."""
+        return self.commit(delete_op(filter, **self._kw(max_rows_per_file)))
+
+    def upsert(
+        self,
+        data: pa.Table | list[dict[str, Any]],
+        key: str | Sequence[str],
+        *,
+        max_rows_per_file: int | None = None,
+    ) -> CommitResult:
+        """Replace rows with a matching key and insert the others, in one snapshot."""
+        keys = [key] if isinstance(key, str) else list(key)
+        return self.commit(upsert_op(self._rows(data), keys, **self._kw(max_rows_per_file)))
+
+    def overwrite(
+        self,
+        filter: Expr | str,
+        data: pa.Table | list[dict[str, Any]],
+        *,
+        max_rows_per_file: int | None = None,
+    ) -> CommitResult:
+        """Delete rows matching ``filter`` and append ``data``, in one snapshot."""
+        return self.commit(overwrite_op(filter, self._rows(data), **self._kw(max_rows_per_file)))
+
+    # Schema evolution: each call is one metadata-only commit.
+
+    def alter(self, *steps: tuple[Any, ...]) -> CommitResult:
+        """Several schema changes in one commit, e.g. ``("rename", "a", "b")``."""
+        return self.commit(SchemaChangeOp(steps))
+
+    def add_column(self, name: str, type: str) -> CommitResult:
+        return self.alter(("add", name, type))
+
+    def drop_column(self, name: str) -> CommitResult:
+        return self.alter(("drop", name))
+
+    def rename_column(self, old: str, new: str) -> CommitResult:
+        return self.alter(("rename", old, new))
+
+    def widen_column(self, name: str, type: str) -> CommitResult:
+        return self.alter(("widen", name, type))
+
+    def make_optional(self, name: str) -> CommitResult:
+        return self.alter(("make_optional", name))
+
+    def reorder_columns(self, names: Sequence[str]) -> CommitResult:
+        return self.alter(("reorder", list(names)))
 
     def rollback_to(self, snapshot_id: int) -> CommitResult:
         """Make an older snapshot's contents current again, as a new snapshot."""
@@ -180,12 +242,14 @@ class Table:
         filter: Expr | str | None = None,
         columns: Sequence[str] | None = None,
         prune: bool = True,
+        current_schema: bool = False,
     ) -> Scan:
         """A scan of the loaded version, or of an older snapshot.
 
         The latest snapshot is read with the current schema. An explicit older
         snapshot is read with the schema it was written under, so time travel
-        returns the table as it looked then. ``filter`` is bound to that schema.
+        returns the table as it looked then, unless ``current_schema`` asks for
+        today's columns. ``filter`` is bound to the schema used.
         ``prune=False`` plans every file; the result must be the same.
         """
         meta = self._meta
@@ -197,6 +261,8 @@ class Table:
             schema = meta.schema_by_id(snap.schema_id)
         else:
             snap = meta.current_snapshot()
+            schema = meta.schema
+        if current_schema:
             schema = meta.schema
         return Scan(self.env, meta, snap, schema, filter=filter, columns=columns, prune=prune)
 

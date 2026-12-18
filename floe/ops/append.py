@@ -1,5 +1,6 @@
 """Append: add new data files. Rebases over every concurrent commit except a
-rollback or (until milestone 5) a schema change. See DESIGN.md section 5."""
+rollback, or a schema change that requires a column the files lack. See
+DESIGN.md section 5."""
 
 from __future__ import annotations
 
@@ -26,8 +27,10 @@ class AppendOp(Operation):
         self.max_rows = max_rows_per_file
         self.detail = dict(detail or {})
         self.files: list[DataFile] = []
+        self.written_schema = None
 
     def prepare(self, ctx: CommitContext, base: TableMetadata) -> None:
+        self.written_schema = base.schema
         self.files = write_data_files(
             ctx, base.schema, base.partition_spec, self.data, max_rows=self.max_rows
         )
@@ -35,7 +38,13 @@ class AppendOp(Operation):
     def validate(
         self, base: TableMetadata, latest: TableMetadata, concurrent: list[ConcurrentCommit]
     ) -> None:
-        conflicts.check("append", base=base, latest=latest, concurrent=concurrent)
+        conflicts.check(
+            "append",
+            base=base,
+            latest=latest,
+            concurrent=concurrent,
+            written_schema=self.written_schema,
+        )
 
     def build(self, base: TableMetadata) -> Change:
         return Change("append", added=list(self.files), detail=self.detail)

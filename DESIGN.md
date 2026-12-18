@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 4; section 5 for append, delete-style rewrites, compaction-style rewrites and rollback; sections 7.2, 7.3 and 7.6; and the test plan for properties 1 to 5 and 8 (milestones 1 to 4). Schema and expiry rows of section 5, and sections 6.1, 7.1, 7.4 and 7.5, are design only.
+Status: approved 2026-12-18. Built: sections 2 to 4; section 5 except the expiry rows; sections 7.1 to 7.4 and 7.6; and the test plan for properties 1 to 6 and 8 (milestones 1 to 5). The expiry rows of section 5, and sections 6.1 and 7.5, are design only.
 
 ---
 
@@ -274,7 +274,7 @@ The result is a `ScanPlan`: the surviving files, the residual filter, and `{mani
 ### 7.4 Row-level changes (copy-on-write)
 
 - **delete(P):** plan files that may match `P`; read each; drop matching rows; write a replacement if any rows remain; commit removing the originals and adding the replacements. Files where nothing matched are left alone.
-- **upsert(rows, key):** plan files whose key bounds may contain incoming keys; rewrite them without the matching keys; commit those rewrites plus the incoming rows in one snapshot.
+- **upsert(rows, key):** plan files whose key bounds may contain incoming keys (an `IN` list up to 1,000 distinct keys, a min/max range beyond that); rewrite them without the matching keys, using a DuckDB anti-join; commit those rewrites plus the incoming rows in one snapshot. Incoming keys must be unique and non-null; existing rows with a NULL key never match.
 - **overwrite(P, rows):** delete(P) plus append, atomically.
 
 Merge-on-read delete files are a stretch goal.

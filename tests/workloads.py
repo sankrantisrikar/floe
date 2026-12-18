@@ -9,6 +9,7 @@ rollbackers restore an older snapshot. Each commit records what it did in its
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 import pyarrow as pa
@@ -159,7 +160,7 @@ class History:
     versions: int
     commits: list[tuple[int, str, dict, str]]  # version, operation, detail, commit_id
     snapshots_checked: int
-    model: dict[int, frozenset[int]] = field(default_factory=dict)  # snapshot id -> row ids
+    model: dict[int, tuple[int, ...]] = field(default_factory=dict)  # snapshot id -> sorted row ids
 
 
 def check_history(store, logs: list[Log], context: str = "") -> History:
@@ -173,8 +174,10 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
     env = Env(store)
     v_max = latest_version(env)
     assert v_max >= 1, context
-    state: frozenset[int] = frozenset()
-    model: dict[int, frozenset[int]] = {}
+    # A multiset of row ids: an append is not idempotent, so a batch appended
+    # after an upsert inserted it really is in the table twice.
+    state: Counter[int] = Counter()
+    model: dict[int, tuple[int, ...]] = {}
     prev = None
     commits = []
     checked = 0
@@ -191,11 +194,20 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
             )
         op, detail = lc.operation, lc.detail
         if op == "append":
-            state = state | batch_rows(detail["batch"])
+            state = state + Counter(batch_rows(detail["batch"]))
         elif op == "delete":
-            state = state - batch_rows(detail["batch"])
+            state = Counter(
+                {r: n for r, n in state.items() if r not in batch_rows(detail["batch"])}
+            )
+        elif op == "upsert":
+            # Every copy of a matching key is replaced by exactly one new row.
+            state = state.copy()
+            for r in batch_rows(detail["batch"]):
+                state[r] = 1
+        elif op == "schema":
+            pass
         elif op == "rollback":
-            state = model[detail["target_snapshot_id"]]
+            state = Counter(model[detail["target_snapshot_id"]])
         elif op in ("compact", "create"):
             pass
         else:
@@ -205,13 +217,14 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
             assert snap.parent_id == (prev.current_snapshot_id if prev else None), (
                 f"{context}: v{v} snapshot parent is not the previous current snapshot"
             )
-            model[lc.snapshot_id] = state
+            expected = sorted(state.elements())
+            model[lc.snapshot_id] = tuple(expected)
             actual = row_ids(Scan(env, meta, snap, meta.schema).to_arrow())
-            expected = sorted(state)
+            got = Counter(actual)
             assert actual == expected, (
                 f"{context}: v{v} ({op} {detail}) has {len(actual)} rows, model has {len(expected)}; "
-                f"extra={sorted(set(actual) - state)[:5]} missing={sorted(state - set(actual))[:5]} "
-                f"dupes={len(actual) - len(set(actual))}"
+                f"extra={sorted((got - state).elements())[:5]} "
+                f"missing={sorted((state - got).elements())[:5]}"
             )
             checked += 1
         commits.append((v, op, detail, lc.commit_id))

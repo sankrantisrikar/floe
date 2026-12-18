@@ -23,6 +23,7 @@ from collections.abc import Callable
 from .commit import ConcurrentCommit
 from .errors import CommitConflict
 from .metadata import DataFile, TableMetadata
+from .schema import Schema
 
 ROW_LEVEL = frozenset({"delete", "overwrite", "upsert"})
 KINDS = ROW_LEVEL | {"append", "compact", "schema", "rollback", "expire"}
@@ -40,6 +41,7 @@ def check(
     concurrent: list[ConcurrentCommit],
     removed: frozenset[str] | set[str] = frozenset(),
     may_match: MayMatch | None = None,
+    written_schema: Schema | None = None,
 ) -> None:
     if kind not in KINDS:
         raise ValueError(f"unknown operation kind {kind!r}")
@@ -63,7 +65,11 @@ def check(
         if other == "schema":
             if kind == "compact":
                 continue  # compaction writes outputs with the inputs' columns
-            # Appends become schema-aware in milestone 5; until then, conflict.
+            if kind == "append":
+                # Files are read by column id: the new schema can read them
+                # unless it requires a column they do not have.
+                _check_readable(written_schema, c.metadata.schema, where)
+                continue
             raise CommitConflict(f"{kind} raced a schema change at {where}")
 
         if kind == "schema":
@@ -88,3 +94,14 @@ def check(
 
     if kind == "schema" and latest.current_schema_id != base.current_schema_id:
         raise CommitConflict("schema changed concurrently")
+
+
+def _check_readable(written: Schema | None, new: Schema, where: str) -> None:
+    if written is None:
+        raise CommitConflict(f"append raced a schema change at {where}")
+    have = {f.id for f in written.fields}
+    missing = [f.name for f in new.fields if f.required and f.id not in have]
+    if missing:
+        raise CommitConflict(
+            f"schema change at {where} requires columns {missing} that the appended files lack"
+        )
