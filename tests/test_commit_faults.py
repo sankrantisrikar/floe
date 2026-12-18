@@ -4,9 +4,10 @@ The full property suite for atomicity and concurrency lands in milestones 2 and 
 """
 
 import pytest
-from conftest import TRIPS_SCHEMA, ids, trips
 
 from floe import CommitConflict, CommitFenced, Crash, Fault, LogicalClock, SimStore, Table
+
+from conftest import TRIPS_SCHEMA, ids, trips
 
 
 def make_table(rows=10):
@@ -23,6 +24,7 @@ def count_ops(fn, store):
     return store.op_count - n0
 
 
+@pytest.mark.prop(3)
 def test_lost_race_append_rebases():
     store, a = make_table()
     b = Table.load(store, seed=2, clock=store.clock)
@@ -48,6 +50,7 @@ def test_lost_race_append_rebases():
     assert chain[1:] == [s.snapshot_id for s in final.snapshots()][:-1], "history is one line"
 
 
+@pytest.mark.prop(1, 3)
 def test_ambiguous_claim_that_landed_is_recognised():
     store, t = make_table()
     plan = {"armed": True}
@@ -65,6 +68,7 @@ def test_ambiguous_claim_that_landed_is_recognised():
     assert ids(Table.load(store).to_arrow()) == list(range(10)) + list(range(100, 105))
 
 
+@pytest.mark.prop(1, 3)
 def test_ambiguous_claim_that_lost_is_recognised():
     store, a = make_table()
     b = Table.load(store, seed=2, clock=store.clock)
@@ -89,6 +93,7 @@ def test_ambiguous_claim_that_lost_is_recognised():
     )
 
 
+@pytest.mark.prop(1)
 @pytest.mark.parametrize("fault", [Fault.CRASH, Fault.CRASH_AFTER])
 def test_crash_at_every_store_op_of_an_append(fault):
     """Atomicity for one append: crash at op k, for every k. Readers see old or new, nothing else."""
@@ -150,6 +155,7 @@ def test_gives_up_after_max_attempts():
     assert 2000 not in ids(Table.load(store).to_arrow())
 
 
+@pytest.mark.prop(1)
 def test_slow_commit_is_fenced():
     store, t = make_table()
 

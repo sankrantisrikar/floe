@@ -2,10 +2,11 @@
 
 import pyarrow as pa
 import pytest
-from conftest import TRIPS_SCHEMA, ids, trips
 
 from floe import SnapshotNotFound, Table, TableExists, TableNotFound
 from floe.metadata import HINT_PATH
+
+from conftest import TRIPS_SCHEMA, ids, trips
 
 
 def test_create_and_read_empty(store):
@@ -64,6 +65,7 @@ def test_partitioned_layout_and_stats(store):
     assert sum(f.record_count for f in files) == 200
 
 
+@pytest.mark.prop(5)
 def test_time_travel_by_id_and_timestamp(store):
     t = Table.create(store, TRIPS_SCHEMA)
     snaps = [t.append(trips(i * 10, 10)).metadata.current_snapshot() for i in range(4)]
@@ -78,6 +80,7 @@ def test_time_travel_by_id_and_timestamp(store):
         t.scan(snapshot_id=12345)
 
 
+@pytest.mark.prop(2)
 def test_handle_is_a_consistent_view(store):
     writer = Table.create(store, TRIPS_SCHEMA)
     writer.append(trips(0, 10))

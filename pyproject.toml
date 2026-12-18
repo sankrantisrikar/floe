@@ -38,8 +38,13 @@ select = ["E", "F", "I", "B", "UP", "BLE"]
 extend-ignore = ["B027"]
 ignore = ["E501"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["floe"]
+known-local-folder = ["conftest", "workloads", "oracle", "predicates", "mutants", "test_concurrency"]
+
 [tool.ruff.lint.per-file-ignores]
 # Best-effort cleanup and observer calls must never fail a commit; each site is commented.
 "floe/commit.py" = ["BLE001"]
 "floe/env.py" = ["BLE001"]
-"floe/sim/scheduler.py" = ["BLE001"]  # a task's error is recorded for the test to inspect
+"floe/sim/scheduler.py" = ["BLE001"]
+"tests/conftest.py" = ["BLE001", "E402"]  # git metadata is optional; hooks follow the fixtures  # a task's error is recorded for the test to inspect

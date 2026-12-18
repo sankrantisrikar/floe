@@ -9,10 +9,13 @@ milestones 5 and 6.
 from __future__ import annotations
 
 import pytest
+
+from floe import CommitConflict, LogicalClock, SimStore, Table
+
 from conftest import TRIPS_SCHEMA
 from workloads import batch_rows, batch_table, compact_op, delete_batch_op, row_ids
 
-from floe import CommitConflict, LogicalClock, SimStore, Table
+pytestmark = pytest.mark.prop(3)
 
 
 def fresh(batches=(1, 2)):
@@ -109,6 +112,7 @@ def test_delete_vs_delete_of_disjoint_files_rebases():
     assert rows(store) == set()
 
 
+@pytest.mark.prop(7)
 def test_delete_vs_compaction_conflicts():
     store = fresh()
     with pytest.raises(CommitConflict):
@@ -116,6 +120,7 @@ def test_delete_vs_compaction_conflicts():
     assert rows(store) == batch_rows(1) | batch_rows(2)
 
 
+@pytest.mark.prop(7)
 def test_compaction_vs_delete_conflicts_and_never_resurrects():
     # Property 7's core case: compaction read batch 1's files, then a delete removed them.
     store = fresh()

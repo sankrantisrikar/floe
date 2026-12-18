@@ -4,24 +4,40 @@ Every entry is a real failure produced by a test in this repository, with the se
 
 ## Library bugs
 
-### Milestones 1 and 2: none found
+### Milestones 1 to 3: none found
 
-The milestone 1 and 2 suites passed against the library on their first full run, so they have not yet found a library bug. That proves little on its own, so the suite's ability to find bugs was checked directly (next section).
+The milestone 1, 2 and 3 suites passed against the library on their first full runs, so they have not yet found a library bug. Every failure seen while building milestone 3 was a bug in a new test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
 
 ## Test sensitivity checks
 
-`scripts/mutation_check.py` disables one safety rule at a time and runs the seeded simulation workloads until one fails. Result on 2026-12-18 (`make mutants`):
+`tests/mutants.py` holds deliberately broken variants of Floe, each disabling one rule from DESIGN.md. `make mutants` runs the whole suite under each one (`FLOE_MUTANT=<name>`, 60 seeds per simulation workload, Hypothesis `dev` profile) and fails if any mutant survives. Result on 2026-12-18:
 
-| Mutant | Caught by |
-|---|---|
-| Delete ignores rows added by concurrent commits (no serializable check) | `run_mixed` seed 1000000: a delete commit's snapshot kept rows the replayed log says it deleted |
-| Rollback conflicts disabled | `run_mixed` seed 1000045 |
-| No validation at all, and removing an already-removed file is silently skipped | `run_mixed` seed 1000005: deleted rows reappeared |
-| An ambiguous claim treated as a lost race | `run_appenders` seed 0: an acknowledged batch appeared twice |
+| Mutant | Rule it breaks | Failing tests | Caught in |
+|---|---|---|---|
+| delete-ignores-concurrent-rows | serializable check on rows added concurrently (ADR-007) | 27 | concurrency, conflicts, isolation |
+| rollback-conflicts-disabled | rollback conflicts with any concurrent commit | 6 | concurrency, conflicts |
+| no-validation-dead-removals-skipped | no conflict checks, and removing a dead file is silently skipped | 64 | concurrency, conflicts, isolation |
+| ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 89 | commit faults, concurrency, isolation |
+| pointer-published-before-metadata | the version is claimed only after its metadata is written | 106 | atomicity, commit faults, concurrency, isolation |
+| time-travel-off-by-one | the snapshot as of T includes a snapshot committed at T | 3 | model, table |
+| rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model |
+| readers-not-pinned | a table handle reads the version it loaded | 63 | isolation, model, table |
 
-Every mutant was caught within the first 50 seeds.
+All 8 were caught. A mutant that no test catches would be listed here as a gap.
 
 ## Weaknesses found in the tests themselves
+
+### Stateful model test mostly ran on empty tables (milestone 3)
+
+- **Found by:** Hypothesis `event()` statistics over 150 examples of `tests/test_model.py`.
+- **Cause:** appends were 1 of 8 equally weighted rules and deletes with broad predicates emptied tables; the crash rule's operation index went up to 40 while a commit takes 12 to 20 store operations. 38% of runs had no snapshot, 60% ended with an empty table, and some crash outcomes (rollback crashing after its claim) never occurred.
+- **Fix:** every run starts with a non-empty append, a second append rule doubles append weight, and crash points are drawn from 1 to 24. After the fix: no run without snapshots, 15% ending empty, and all eight crash outcomes (four operations, crashing before or after the claim) occur.
+
+### Expected parent list for an empty history (milestone 3)
+
+- **Found by:** first run of `tests/test_model.py`.
+- **Cause:** the invariant expected `[None]` as the parent list of a table with no snapshots.
+- **Fix:** expect `[]`. A test bug; the library was right.
 
 ### Rollback was almost never exercised (milestone 2)
 

@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 
 import pyarrow as pa
 import pyarrow.compute as pc
-from conftest import trips
 
 from floe import AmbiguousError, CommitConflict, CommitFenced, Crash, Table
 from floe.env import Env
@@ -21,6 +20,8 @@ from floe.io import read_data_file, write_data_files
 from floe.log import latest_version, load_version, read_pointer
 from floe.ops import RewriteFilesOp
 from floe.table import Scan
+
+from conftest import trips
 
 ROWS_PER_BATCH = 6
 
@@ -65,6 +66,29 @@ def delete_batch_op(batch: int) -> RewriteFilesOp:
         return removed, added
 
     return RewriteFilesOp("delete", plan, may_match=may_match, detail={"batch": batch})
+
+
+def delete_where_op(pred, detail: dict | None = None) -> RewriteFilesOp:
+    """Copy-on-write delete of every row where a test predicate is TRUE.
+
+    Conservative conflict check (no stats pruning): milestone 5 replaces this
+    with ``Table.delete`` over Floe expressions.
+    """
+    from predicates import matches_arrow
+
+    def plan(ctx, base):
+        removed, added = [], []
+        for f in files_of(ctx.env, base):
+            t = read_data_file(ctx.env, f.path, base.schema)
+            keep = t.filter(pc.invert(matches_arrow(pred, t)))
+            if keep.num_rows == t.num_rows:
+                continue
+            removed.append(f)
+            if keep.num_rows:
+                added += write_data_files(ctx, base.schema, base.partition_spec, keep)
+        return removed, added
+
+    return RewriteFilesOp("delete", plan, may_match=None, detail=dict(detail or {}))
 
 
 def compact_op(max_inputs: int = 8) -> RewriteFilesOp:
@@ -133,6 +157,7 @@ class History:
     versions: int
     commits: list[tuple[int, str, dict, str]]  # version, operation, detail, commit_id
     snapshots_checked: int
+    model: dict[int, frozenset[int]] = field(default_factory=dict)  # snapshot id -> row ids
 
 
 def check_history(store, logs: list[Log], context: str = "") -> History:
@@ -212,7 +237,7 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
                 assert n == 0, f"{context}: failed append of batch {batch} appears {n} times"
             else:
                 assert n <= 1, f"{context}: unknown append of batch {batch} appears {n} times"
-    return History(v_max, commits, checked)
+    return History(v_max, commits, checked, model)
 
 
 def open_table(store, sched, name: str) -> Table:

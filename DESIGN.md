@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 4, section 5 for append, delete-style rewrites, compaction-style rewrites and rollback, and section 7.6 (milestones 1 and 2). Schema and expiry rows of section 5, and sections 6.1 and 7.1 to 7.5, are design only.
+Status: approved 2026-12-18. Built: sections 2 to 4; section 5 for append, delete-style rewrites, compaction-style rewrites and rollback; section 7.6; and the test plan for properties 1 to 5 (milestones 1 to 3). Schema and expiry rows of section 5, and sections 6.1 and 7.1 to 7.5, are design only.
 
 ---
 
@@ -289,7 +289,13 @@ Concurrency tests use the SimStore and a seeded `Scheduler`, in the style of Fou
 
 ### 8.1 Oracle
 
-`tests/oracle.py` is a reference model written separately from the library: a list of snapshots, each a list of Python dicts keyed by column name. Operations are direct list manipulations (`append` extends, `delete` filters, `rename` renames dict keys, `drop` removes a key, `add` sets the new key to `None`, `widen` casts, `compact` is the identity, `rollback` copies a past state). It shares no code with `floe`. Rows carry a unique `_rid` assigned by the test so comparisons are order-independent multisets.
+`tests/oracle.py` is a reference model written separately from the library: a list of snapshots, each a list of Python dicts keyed by column name. Operations are direct list manipulations (`append` extends, `delete` filters, `rename` renames dict keys, `drop` removes a key, `add` sets the new key to `None`, `widen` casts, `compact` is the identity, `rollback` copies a past state). It does not import `floe`. Rows are compared as order-independent multisets, so duplicates count; NaN is compared through a stand-in value.
+
+Test predicates (`tests/predicates.py`) have two independent evaluators, Python over dicts for the oracle and PyArrow over tables for the library side, both with SQL three-valued logic.
+
+Concurrent runs have a second oracle: `tests/workloads.py::check_history` replays the version log in order against a set of row ids and compares every snapshot to it.
+
+**Mutation checks.** `tests/mutants.py` holds broken variants of Floe, each disabling one rule of this design. `make mutants` runs the suite under each and fails if one survives. Results are in `docs/bugs-found.md`.
 
 ### 8.2 Properties
 

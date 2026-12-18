@@ -14,7 +14,11 @@ import random
 import threading
 
 import pytest
-from conftest import TRIPS_SCHEMA
+
+from floe import CommitConflict, Crash, LocalStore, Table
+from floe.sim import FaultRates, Scheduler
+
+from conftest import TRIPS_SCHEMA, count_examples
 from workloads import (
     ACKED,
     Log,
@@ -25,9 +29,6 @@ from workloads import (
     delete_batch_op,
     open_table,
 )
-
-from floe import CommitConflict, Crash, LocalStore, Table
-from floe.sim import FaultRates, Scheduler
 
 N_SEEDS = int(os.environ.get("FLOE_SEEDS", "150"))
 
@@ -162,19 +163,24 @@ def run_mixed(seed: int):
             f"{replay_hint(seed)}: {t.name} raised {t.error!r}"
         )
     store.hook = None
-    return sched, check_history(store, logs, replay_hint(seed)), logs
+    hist = check_history(store, logs, replay_hint(seed))
+    count_examples(4, hist.snapshots_checked)
+    return sched, hist, logs
 
 
+@pytest.mark.prop(3)
 @pytest.mark.parametrize("seed", range(N_SEEDS))
 def test_appenders_no_lost_updates(seed):
     run_appenders(seed)
 
 
+@pytest.mark.prop(3, 4, 5, 7)
 @pytest.mark.parametrize("seed", range(N_SEEDS))
 def test_mixed_workload_matches_serial_replay(seed):
     run_mixed(1_000_000 + seed)
 
 
+@pytest.mark.prop(3)
 def test_simulation_actually_races():
     """Guard against a vacuous suite: the seeds above must produce real conflicts and retries."""
     conflicts = retries = ambiguous = crashes = 0
@@ -216,6 +222,7 @@ def test_replay():
 # Real concurrency on the local filesystem ------------------------------------
 
 
+@pytest.mark.prop(3)
 def test_local_threads_no_lost_updates(tmp_path):
     store = LocalStore(tmp_path, fsync=False)
     Table.create(store, TRIPS_SCHEMA, properties={"commit.retry.max": 100})
@@ -253,6 +260,7 @@ def _process_writer(root: str, w: int, n: int, q) -> None:
     q.put(out)
 
 
+@pytest.mark.prop(3)
 def test_local_processes_no_lost_updates(tmp_path):
     store = LocalStore(tmp_path)
     Table.create(store, TRIPS_SCHEMA, properties={"commit.retry.max": 100})
