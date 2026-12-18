@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+node_modules/
+dist/
+/scratch/
+.DS_Store
+.claude/
