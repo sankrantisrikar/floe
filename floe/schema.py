@@ -98,6 +98,15 @@ class Schema:
     def to_arrow(self) -> pa.Schema:
         return pa.schema([f.to_arrow() for f in self.fields])
 
+    def select(self, names: Iterable[str]) -> Schema:
+        """The same schema id, restricted to ``names``, in the order given."""
+        return Schema(self.schema_id, tuple(self.by_name(n) for n in names))
+
+    def select_ids(self, ids: Iterable[int]) -> Schema:
+        """Restricted to column ids, in schema order."""
+        keep = set(ids)
+        return Schema(self.schema_id, tuple(f for f in self.fields if f.id in keep))
+
     def empty_table(self) -> pa.Table:
         return self.to_arrow().empty_table()
 

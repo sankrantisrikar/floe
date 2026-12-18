@@ -1,24 +1,25 @@
-"""Row predicates for tests, with two independent evaluators.
+"""Row predicates for tests, with an evaluator that shares no code with Floe.
 
-``py(row)`` evaluates over a Python dict for the oracle; ``arrow(table)``
-evaluates over an Arrow table for the library side. Both use SQL three-valued
-logic: a comparison with NULL is unknown (None), NOT unknown is unknown, and a
-row is deleted only when the predicate is TRUE.
+``py(row)`` evaluates over a Python dict, for the oracle. ``floe()`` converts
+the predicate to a Floe expression for the library side, which plans with it
+and evaluates rows with DuckDB. The two must agree on every row.
 
-Milestone 4 adds Floe's own expression language and planner; these test
-predicates stay as the independent reference.
+Semantics are SQL three-valued logic (a comparison with NULL is unknown, NOT
+unknown is unknown, a row matches only when TRUE) with DuckDB's float order:
+NaN equals NaN and sorts above every other value. Literals are never NaN.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import math
 import operator
 from dataclasses import dataclass
 from typing import Any
 
-import pyarrow as pa
-import pyarrow.compute as pc
 from hypothesis import strategies as st
+
+import floe.expr as fx
 
 _PY = {
     "<": operator.lt,
@@ -28,21 +29,20 @@ _PY = {
     "==": operator.eq,
     "!=": operator.ne,
 }
-_PC = {
-    "<": pc.less,
-    "<=": pc.less_equal,
-    ">": pc.greater,
-    ">=": pc.greater_equal,
-    "==": pc.equal,
-    "!=": pc.not_equal,
-}
+
+
+def _key(v: Any) -> Any:
+    """DuckDB's total order on floats: NaN above everything, equal to itself."""
+    if isinstance(v, float) and math.isnan(v):
+        return (1, 0.0)
+    return (0, v)
 
 
 class Pred:
     def py(self, row: dict[str, Any]) -> bool | None:
         raise NotImplementedError
 
-    def arrow(self, t: pa.Table) -> pa.ChunkedArray:
+    def floe(self) -> fx.Expr:
         raise NotImplementedError
 
 
@@ -56,11 +56,10 @@ class Cmp(Pred):
         v = row.get(self.col)
         if v is None:
             return None
-        return _PY[self.op](v, self.value)
+        return _PY[self.op](_key(v), _key(self.value))
 
-    def arrow(self, t):
-        col = t.column(self.col)
-        return _PC[self.op](col, pa.scalar(self.value, type=col.type))
+    def floe(self):
+        return fx.Cmp(self.col, "=" if self.op == "==" else self.op, self.value)
 
     def __repr__(self):
         return f"({self.col} {self.op} {self.value!r})"
@@ -73,8 +72,8 @@ class IsNull(Pred):
     def py(self, row):
         return row.get(self.col) is None
 
-    def arrow(self, t):
-        return pc.is_null(t.column(self.col))
+    def floe(self):
+        return fx.IsNull(self.col)
 
     def __repr__(self):
         return f"({self.col} IS NULL)"
@@ -89,13 +88,10 @@ class In(Pred):
         v = row.get(self.col)
         if v is None:
             return None
-        return v in self.values
+        return any(_key(v) == _key(x) for x in self.values)
 
-    def arrow(self, t):
-        col = t.column(self.col)
-        hit = pc.is_in(col, value_set=pa.array(list(self.values), type=col.type))
-        # is_in returns false for null inputs; SQL says unknown.
-        return pc.if_else(pc.is_null(col), pa.scalar(None, pa.bool_()), hit)
+    def floe(self):
+        return fx.In(self.col, tuple(self.values))
 
     def __repr__(self):
         return f"({self.col} IN {list(self.values)})"
@@ -114,8 +110,8 @@ class And(Pred):
             return None
         return True
 
-    def arrow(self, t):
-        return pc.and_kleene(self.a.arrow(t), self.b.arrow(t))
+    def floe(self):
+        return fx.And(self.a.floe(), self.b.floe())
 
     def __repr__(self):
         return f"({self.a!r} AND {self.b!r})"
@@ -134,8 +130,8 @@ class Or(Pred):
             return None
         return False
 
-    def arrow(self, t):
-        return pc.or_kleene(self.a.arrow(t), self.b.arrow(t))
+    def floe(self):
+        return fx.Or(self.a.floe(), self.b.floe())
 
     def __repr__(self):
         return f"({self.a!r} OR {self.b!r})"
@@ -149,8 +145,8 @@ class Not(Pred):
         x = self.a.py(row)
         return None if x is None else not x
 
-    def arrow(self, t):
-        return pc.invert(self.a.arrow(t))
+    def floe(self):
+        return fx.Not(self.a.floe())
 
     def __repr__(self):
         return f"(NOT {self.a!r})"
@@ -158,10 +154,6 @@ class Not(Pred):
 
 def matches_py(p: Pred, row: dict) -> bool:
     return p.py(row) is True
-
-
-def matches_arrow(p: Pred, t: pa.Table) -> pa.ChunkedArray:
-    return pc.fill_null(p.arrow(t), False)
 
 
 # Strategies -----------------------------------------------------------------
@@ -206,7 +198,7 @@ def atoms(max_trip_id: int = 2000):
             st.sampled_from(["<", "<=", ">", ">="]),
             st.floats(-10, 510, allow_nan=False),
         ),
-        st.builds(Cmp, st.just("pickup_ts"), st.sampled_from(["<", ">="]), timestamps()),
+        st.builds(Cmp, st.just("pickup_ts"), st.sampled_from(["<", "<=", ">", ">="]), timestamps()),
         st.builds(
             Cmp, st.just("zone"), st.sampled_from(["==", "!=", "<", ">="]), st.sampled_from(ZONES)
         ),

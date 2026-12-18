@@ -116,5 +116,9 @@ def project(file_table: pa.Table, schema: Schema) -> pa.Table:
 
 
 def read_data_file(env: Env, path: str, schema: Schema) -> pa.Table:
+    """Read a whole file, or only the columns of ``schema``, matched by field id."""
     raw = env.store.get(path)
-    return project(pq.read_table(pa.BufferReader(raw)), schema)
+    pf = pq.ParquetFile(pa.BufferReader(raw))
+    wanted = {f.id for f in schema.fields}
+    names = [f.name for f in pf.schema_arrow if field_id_of(f) in wanted]
+    return project(pf.read(columns=names), schema)

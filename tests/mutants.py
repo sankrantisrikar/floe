@@ -11,6 +11,7 @@ import floe.commit as commit_mod
 import floe.conflicts as conflicts_mod
 import floe.metadata as metadata_mod
 import floe.ops.rollback as rollback_mod
+import floe.plan as plan_mod
 import floe.table as table_mod
 from floe.errors import AmbiguousError, SnapshotNotFound
 
@@ -129,11 +130,31 @@ def _rollback_restores_wrong_snapshot():
 def _readers_not_pinned():
     real = table_mod.Table.scan
 
-    def scan(self, snapshot_id=None, as_of_ms=None):
+    def scan(self, snapshot_id=None, as_of_ms=None, **kw):
         self.refresh()
-        return real(self, snapshot_id, as_of_ms)
+        return real(self, snapshot_id, as_of_ms, **kw)
 
     table_mod.Table.scan = scan
+
+
+def _pruning_ignores_nan():
+    """Trust min/max even when the file holds NaN, which sorts above every value."""
+    real = plan_mod.stats_range
+
+    def stats_range(f, ref):
+        r = real(f, ref)
+        if not r.has_nan:
+            return r
+        st = f.stats.get(ref.id)
+        comparable = f.record_count - st.nulls - (st.nans or 0)
+        return plan_mod.Range(r.lo, r.hi, comparable > 0, r.has_null, r.all_null, False)
+
+    plan_mod.stats_range = stats_range
+
+
+def _projection_keeps_strict_bounds():
+    """Project ts < v onto day(ts) < day(v), which drops rows earlier on day(v)."""
+    plan_mod._INCLUSIVE = {"=": "=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 
 
 MUTANTS = {
@@ -145,6 +166,8 @@ MUTANTS = {
     "time-travel-off-by-one": _time_travel_off_by_one,
     "rollback-restores-wrong-snapshot": _rollback_restores_wrong_snapshot,
     "readers-not-pinned": _readers_not_pinned,
+    "pruning-ignores-nan": _pruning_ignores_nan,
+    "projection-keeps-strict-bounds": _projection_keeps_strict_bounds,
 }
 
 

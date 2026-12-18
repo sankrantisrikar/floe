@@ -4,9 +4,9 @@ Every entry is a real failure produced by a test in this repository, with the se
 
 ## Library bugs
 
-### Milestones 1 to 3: none found
+### Milestones 1 to 4: none found
 
-The milestone 1, 2 and 3 suites passed against the library on their first full runs, so they have not yet found a library bug. Every failure seen while building milestone 3 was a bug in a new test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
+The milestone 1 to 4 suites passed against the library on their first full runs, so they have not yet found a library bug. Every failure seen while building milestone 3 was a bug in a new test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
 
 ## Test sensitivity checks
 
@@ -22,10 +22,18 @@ The milestone 1, 2 and 3 suites passed against the library on their first full r
 | time-travel-off-by-one | the snapshot as of T includes a snapshot committed at T | 3 | model, table |
 | rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model |
 | readers-not-pinned | a table handle reads the version it loaded | 63 | isolation, model, table |
+| pruning-ignores-nan | a file holding NaN cannot be skipped by a comparison (NaN sorts above every value) | 1 | pruning |
+| projection-keeps-strict-bounds | `ts < v` projects to `day(ts) <= day(v)`, not `<` | 1 | pruning (unit test) |
 
-All 8 were caught. A mutant that no test catches would be listed here as a gap.
+All 10 were caught. The two pruning mutants were added in milestone 4 and checked against the whole suite on their own. A mutant that no test catches would be listed here as a gap.
 
 ## Weaknesses found in the tests themselves
+
+### Pruning property missed a projection bug at the default profile (milestone 4)
+
+- **Found by:** the `projection-keeps-strict-bounds` mutant survived `tests/test_pruning.py` under the `dev` Hypothesis profile (40 examples).
+- **Cause:** generated filters on `pickup_ts` used only `<` and `>=`, and a failing case needs a day-partitioned spec, a strict bound inside a day that holds earlier rows, and that file surviving manifest pruning. 40 examples rarely produced all three.
+- **Fix:** the generator now uses all four range operators on `pickup_ts` and checks up to 8 filters per generated table, and a unit test pins the projection of strict bounds. Under the `ci` profile (150 examples) the property test alone also fails on this mutant.
 
 ### Stateful model test mostly ran on empty tables (milestone 3)
 

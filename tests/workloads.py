@@ -71,16 +71,18 @@ def delete_batch_op(batch: int) -> RewriteFilesOp:
 def delete_where_op(pred, detail: dict | None = None) -> RewriteFilesOp:
     """Copy-on-write delete of every row where a test predicate is TRUE.
 
-    Conservative conflict check (no stats pruning): milestone 5 replaces this
-    with ``Table.delete`` over Floe expressions.
+    Rows are selected by DuckDB through Floe's expression binding. Conservative
+    conflict check (no stats pruning): milestone 5 adds ``Table.delete``.
     """
-    from predicates import matches_arrow
+    from floe.expr import bind
+    from floe.query import filter_rows
 
     def plan(ctx, base):
         removed, added = [], []
+        e = bind(pred.floe(), base.schema)
         for f in files_of(ctx.env, base):
             t = read_data_file(ctx.env, f.path, base.schema)
-            keep = t.filter(pc.invert(matches_arrow(pred, t)))
+            keep = filter_rows(t, e, base.schema, keep=False)
             if keep.num_rows == t.num_rows:
                 continue
             removed.append(f)

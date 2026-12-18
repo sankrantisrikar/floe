@@ -12,8 +12,9 @@ from .clock import Clock
 from .commit import CommitResult, Operation, claim, run_commit
 from .env import Env, Listener
 from .errors import TableExists
+from .expr import TRUE, Expr, refs
 from .io import read_data_file
-from .log import load_latest, read_manifest, read_manifest_list
+from .log import load_latest
 from .metadata import (
     HINT_PATH,
     CommitInfo,
@@ -26,6 +27,8 @@ from .metadata import (
 )
 from .ops import AppendOp, RollbackOp
 from .partition import PartitionSpec
+from .plan import ScanPlan, plan_scan
+from .query import filter_rows, run_sql
 from .schema import Schema
 from .store.base import ObjectStore
 
@@ -169,12 +172,21 @@ class Table:
 
     # Reads
 
-    def scan(self, snapshot_id: int | None = None, as_of_ms: int | None = None) -> Scan:
+    def scan(
+        self,
+        snapshot_id: int | None = None,
+        as_of_ms: int | None = None,
+        *,
+        filter: Expr | str | None = None,
+        columns: Sequence[str] | None = None,
+        prune: bool = True,
+    ) -> Scan:
         """A scan of the loaded version, or of an older snapshot.
 
         The latest snapshot is read with the current schema. An explicit older
         snapshot is read with the schema it was written under, so time travel
-        returns the table as it looked then.
+        returns the table as it looked then. ``filter`` is bound to that schema.
+        ``prune=False`` plans every file; the result must be the same.
         """
         meta = self._meta
         if snapshot_id is not None:
@@ -186,32 +198,78 @@ class Table:
         else:
             snap = meta.current_snapshot()
             schema = meta.schema
-        return Scan(self.env, meta, snap, schema)
+        return Scan(self.env, meta, snap, schema, filter=filter, columns=columns, prune=prune)
 
     def to_arrow(self) -> pa.Table:
         return self.scan().to_arrow()
 
+    def query(
+        self,
+        sql: str,
+        *,
+        filter: Expr | str | None = None,
+        name: str = "t",
+        snapshot_id: int | None = None,
+        params: list[Any] | None = None,
+    ) -> pa.Table:
+        """Run DuckDB SQL over a scan registered as ``name``.
+
+        Pass the selective part of the query as ``filter`` so the planner can
+        skip files; DuckDB applies it to the planned rows before ``sql`` runs.
+        """
+        t = self.scan(snapshot_id, filter=filter).to_arrow()
+        return run_sql({name: t}, sql, params)
+
 
 class Scan:
-    def __init__(self, env: Env, meta: TableMetadata, snapshot: Snapshot | None, schema: Schema):
+    def __init__(
+        self,
+        env: Env,
+        meta: TableMetadata,
+        snapshot: Snapshot | None,
+        schema: Schema,
+        *,
+        filter: Expr | str | None = None,
+        columns: Sequence[str] | None = None,
+        prune: bool = True,
+    ):
         self.env = env
         self.metadata = meta
         self.snapshot = snapshot
         self.schema = schema
+        self.filter = filter
+        self.columns = list(columns) if columns is not None else None
+        self.prune = prune
+        self._plan: ScanPlan | None = None
+
+    def plan(self) -> ScanPlan:
+        if self._plan is None:
+            self._plan = plan_scan(
+                self.env, self.metadata, self.snapshot, self.schema, self.filter, prune=self.prune
+            )
+        return self._plan
 
     def plan_files(self) -> list[DataFile]:
-        if self.snapshot is None:
-            return []
-        files = []
-        for ref in read_manifest_list(self.env, self.snapshot.manifest_list).manifests:
-            files.extend(e.file for e in read_manifest(self.env, ref.path).entries)
-        return files
+        return self.plan().files
+
+    @property
+    def output_schema(self) -> Schema:
+        return self.schema if self.columns is None else self.schema.select(self.columns)
 
     def to_arrow(self) -> pa.Table:
-        parts = [read_data_file(self.env, f.path, self.schema) for f in self.plan_files()]
-        if not parts:
-            return self.schema.empty_table()
-        return pa.concat_tables(parts)
+        plan = self.plan()
+        out = self.output_schema
+        need = {f.id for f in out.fields} | refs(plan.filter)
+        read_schema = self.schema.select_ids(need)
+        parts = [read_data_file(self.env, f.path, read_schema) for f in plan.files]
+        t = pa.concat_tables(parts) if parts else read_schema.empty_table()
+        t = filter_rows(t, plan.filter, read_schema)
+        if out.fields != read_schema.fields:
+            t = pa.Table.from_arrays([t.column(f.name) for f in out.fields], schema=out.to_arrow())
+        return t
 
     def count(self) -> int:
-        return sum(f.record_count for f in self.plan_files())
+        plan = self.plan()
+        if plan.filter == TRUE:
+            return sum(f.record_count for f in plan.files)
+        return self.to_arrow().num_rows

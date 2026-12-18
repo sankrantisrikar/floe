@@ -14,6 +14,8 @@ from .errors import (
     TableNotFound,
     TransientError,
 )
+from .expr import ExprError, col, parse
+from .plan import ScanPlan
 from .schema import Field, Schema
 from .store import Fault, LocalStore, SimStore
 from .table import Scan, Table
@@ -26,12 +28,14 @@ __all__ = [
     "CommitFenced",
     "Crash",
     "Fault",
+    "ExprError",
     "Field",
     "FloeError",
     "LocalStore",
     "LogicalClock",
     "NotFound",
     "Scan",
+    "ScanPlan",
     "Schema",
     "SchemaError",
     "SimStore",
@@ -41,4 +45,6 @@ __all__ = [
     "TableExists",
     "TableNotFound",
     "TransientError",
+    "col",
+    "parse",
 ]

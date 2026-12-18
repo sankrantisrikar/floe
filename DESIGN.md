@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 4; section 5 for append, delete-style rewrites, compaction-style rewrites and rollback; section 7.6; and the test plan for properties 1 to 5 (milestones 1 to 3). Schema and expiry rows of section 5, and sections 6.1 and 7.1 to 7.5, are design only.
+Status: approved 2026-12-18. Built: sections 2 to 4; section 5 for append, delete-style rewrites, compaction-style rewrites and rollback; sections 7.2, 7.3 and 7.6; and the test plan for properties 1 to 5 and 8 (milestones 1 to 4). Schema and expiry rows of section 5, and sections 6.1, 7.1, 7.4 and 7.5, are design only.
 
 ---
 
@@ -264,6 +264,10 @@ A filter is a small expression tree (`and`, `or`, `not`, `=`, `!=`, `<`, `<=`, `
 3. files, stats: prune with per-column min, max, null and NaN counts.
 
 The result is a `ScanPlan`: the surviving files, the residual filter, and `{manifests_total, manifests_kept, files_total, files_after_partition, files_after_stats, reasons}`. The dashboard funnel is this object.
+
+**Semantics.** Filters follow DuckDB, because DuckDB evaluates them: SQL three-valued logic, plus a total order on floats in which NaN equals NaN and sorts above every other value, and `-0.0 = 0.0`. With a total order, pushing `NOT` down to the leaves (`NOT (a < v)` becomes `a >= v`) is exact, so the planner judges each leaf on its own. Stats exclude NaN and count it separately, so any file with a NaN in a column is kept for every comparison on that column. NaN and NULL literals are rejected. Literals reach DuckDB as query parameters, never as SQL text.
+
+**Projection onto partitions.** A leaf on a source column becomes a weaker leaf on each partition field derived from it. For the order-preserving transforms (`year`, `month`, `day`, `truncate`), strict bounds become inclusive (`ts < 10:00 on 2 March` becomes `day <= 2 March`); for `bucket`, only `=` and `IN` project; `!=` and `NOT IN` never project. `IS NULL` projects to every transform, since a transform maps NULL to NULL and only NULL.
 
 **Execution:** Floe reads each planned file with PyArrow, projects it to the requested schema by id (7.1), and hands the Arrow stream to DuckDB, which applies the residual filter and runs the user's SQL. Floe never evaluates the residual itself, so pruning bugs cannot hide behind a second filter in Floe.
 
