@@ -42,3 +42,4 @@ ignore = ["E501"]
 # Best-effort cleanup and observer calls must never fail a commit; each site is commented.
 "floe/commit.py" = ["BLE001"]
 "floe/env.py" = ["BLE001"]
+"floe/sim/scheduler.py" = ["BLE001"]  # a task's error is recorded for the test to inspect

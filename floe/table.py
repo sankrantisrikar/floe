@@ -9,7 +9,7 @@ from typing import Any
 import pyarrow as pa
 
 from .clock import Clock
-from .commit import CommitResult, claim, run_commit
+from .commit import CommitResult, Operation, claim, run_commit
 from .env import Env, Listener
 from .errors import TableExists
 from .io import read_data_file
@@ -24,7 +24,7 @@ from .metadata import (
     dumps,
     metadata_path,
 )
-from .ops import AppendOp
+from .ops import AppendOp, RollbackOp
 from .partition import PartitionSpec
 from .schema import Schema
 from .store.base import ObjectStore
@@ -142,15 +142,30 @@ class Table:
 
     # Writes
 
-    def _commit(self, op) -> CommitResult:
-        result = run_commit(self.env, op)
+    def commit(self, op: Operation, *, max_attempts: int | None = None) -> CommitResult:
+        """Run any operation through the commit protocol."""
+        result = run_commit(self.env, op, max_attempts=max_attempts)
         self._meta = result.metadata
         return result
 
-    def append(self, data: pa.Table | list[dict[str, Any]], **kw: Any) -> CommitResult:
+    def append(
+        self,
+        data: pa.Table | list[dict[str, Any]],
+        *,
+        detail: dict[str, Any] | None = None,
+        max_rows_per_file: int | None = None,
+    ) -> CommitResult:
+        """Append rows. ``detail`` is stored with the commit, for audit and tests."""
         if isinstance(data, list):
             data = pa.Table.from_pylist(data, schema=self.refresh().schema.to_arrow())
-        return self._commit(AppendOp(data, **kw))
+        kw: dict[str, Any] = {"detail": detail}
+        if max_rows_per_file is not None:
+            kw["max_rows_per_file"] = max_rows_per_file
+        return self.commit(AppendOp(data, **kw))
+
+    def rollback_to(self, snapshot_id: int) -> CommitResult:
+        """Make an older snapshot's contents current again, as a new snapshot."""
+        return self.commit(RollbackOp(snapshot_id))
 
     # Reads
 

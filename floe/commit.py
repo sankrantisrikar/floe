@@ -60,12 +60,20 @@ class Change:
     schema_changes: list[str] = field(default_factory=list)
     creates_snapshot: bool = True
     detail: dict[str, Any] = field(default_factory=dict)
+    # Rollback: start from this snapshot's manifests instead of the current snapshot's.
+    source_snapshot: Snapshot | None = None
 
 
 @dataclass
 class CommitContext:
     env: Env
     commit_id: str
+    file_seq: int = 0
+
+    def next_file_seq(self) -> int:
+        n = self.file_seq
+        self.file_seq += 1
+        return n
 
 
 class ConcurrentCommit:
@@ -186,7 +194,8 @@ def _build_snapshot_manifests(
 ) -> tuple[list[ManifestRef], dict[str, int]]:
     env = ctx.env
     parent = base.current_snapshot()
-    parent_refs = read_manifest_list(env, parent.manifest_list).manifests if parent else ()
+    source = change.source_snapshot or parent
+    parent_refs = read_manifest_list(env, source.manifest_list).manifests if source else ()
     removed = set(change.removed)
     found: set[str] = set()
     removed_entries: list[ManifestEntry] = []
@@ -224,7 +233,7 @@ def _build_snapshot_manifests(
         # A file this operation removes is no longer live: someone else removed it.
         raise CommitConflict(f"{len(missing)} file(s) to remove are no longer in the table")
 
-    ps = parent.summary if parent else {}
+    ps = source.summary if source else {}
     added_rows = sum(f.record_count for f in change.added)
     added_bytes = sum(f.size_bytes for f in change.added)
     removed_rows = sum(e.file.record_count for e in removed_entries)

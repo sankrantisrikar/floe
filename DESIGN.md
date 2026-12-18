@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built so far: sections 2 to 4 (milestone 1). Section 5 onward is design.
+Status: approved 2026-12-18. Built: sections 2 to 4, section 5 for append, delete-style rewrites, compaction-style rewrites and rollback, and section 7.6 (milestones 1 and 2). Schema and expiry rows of section 5, and sections 6.1 and 7.1 to 7.5, are design only.
 
 ---
 

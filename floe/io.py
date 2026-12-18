@@ -55,31 +55,30 @@ def parquet_bytes(t: pa.Table) -> bytes:
 
 
 def write_data_files(
-    env: Env,
-    commit_id: str,
+    ctx: Any,
     schema: Schema,
     spec: PartitionSpec,
     data: pa.Table,
     *,
     max_rows: int = DEFAULT_MAX_ROWS_PER_FILE,
-    first_seq: int = 0,
 ) -> list[DataFile]:
     """Conform ``data`` to ``schema``, split it by partition and write one or more files per partition.
 
     File names start with the commit id, which is how orphan cleanup recognises
-    files that belong to an in-flight commit (DESIGN.md section 6.1).
+    files that belong to an in-flight commit (DESIGN.md section 6.1). ``ctx`` is
+    the ``CommitContext``; its counter keeps names unique across calls.
     """
+    env, commit_id = ctx.env, ctx.commit_id
     t = conform(data, schema)
     files: list[DataFile] = []
-    n = first_seq
     for part, chunk in split_by_partition(t, schema, spec):
         for start in range(0, max(chunk.num_rows, 1), max_rows):
             piece = chunk.slice(start, max_rows)
             if piece.num_rows == 0:
                 continue
             prefix = spec.path_for(part)
+            n = ctx.next_file_seq()
             path = f"data/{prefix + '/' if prefix else ''}{commit_id}-{n:05d}.parquet"
-            n += 1
             blob = parquet_bytes(piece)
             env.store.put(path, blob)
             files.append(
