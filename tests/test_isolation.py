@@ -8,7 +8,10 @@ back, at store-operation granularity. Three kinds of reader:
 - latest: loads the latest version each time; each read must equal the model
   state of the snapshot it loaded, so it never sees part of a commit
 
-Snapshot expiry joins the writers in milestone 6.
+An expirer also runs, protecting only the by-id reader's snapshot. A reader
+whose snapshot is expired under it may fail with ``NotFound`` (its files are
+gone); that is allowed only if the snapshot really was expired. It must never
+return rows from any other state.
 """
 
 from __future__ import annotations
@@ -18,12 +21,12 @@ import random
 
 import pytest
 
-from floe import Crash, Table
+from floe import Crash, NotFound, Table
 from floe.sim import FaultRates, Scheduler
 
 from conftest import TRIPS_SCHEMA, count_examples
 from test_concurrency import appender, compactor, deleter, replay_hint, rollbacker
-from workloads import Log, batch_table, check_history, open_table, row_ids
+from workloads import Log, attempt, batch_table, check_history, open_table, row_ids
 
 pytestmark = pytest.mark.prop(2)
 
@@ -57,6 +60,7 @@ def run(seed: int):
         ("del", lambda log: deleter(store, sched, "del", all_batches, 2, log)),
         ("cmp", lambda log: compactor(store, sched, "cmp", 2, log)),
         ("rb", lambda log: rollbacker(store, sched, "rb", 1, log)),
+        ("exp", lambda log: expirer(store, sched, "exp", rng.randint(1, 3), pinned_sid, log)),
     ]:
         log = Log()
         logs.append(log)
@@ -64,12 +68,19 @@ def run(seed: int):
 
     observations: list[tuple[str, int, list[int]]] = []
 
+    gone: list[int] = []  # snapshots a reader lost to expiry
+
     def pinned_handle():
         h = open_table(store, sched, "r-handle")
-        first = row_ids(h.to_arrow())
-        for _ in range(8):
-            assert row_ids(h.to_arrow()) == first, "a pinned handle's rows changed"
-        observations.append(("pinned", h.current_snapshot().snapshot_id, first))
+        sid = h.current_snapshot().snapshot_id
+        try:
+            first = row_ids(h.to_arrow())
+            for _ in range(8):
+                assert row_ids(h.to_arrow()) == first, "a pinned handle's rows changed"
+        except NotFound:
+            gone.append(sid)
+            return
+        observations.append(("pinned", sid, first))
 
     def pinned_by_id():
         for _ in range(8):
@@ -82,7 +93,10 @@ def run(seed: int):
         for _ in range(8):
             h = open_table(store, sched, "r-latest")
             snap = h.current_snapshot()
-            observations.append(("latest", snap.snapshot_id, row_ids(h.to_arrow())))
+            try:
+                observations.append(("latest", snap.snapshot_id, row_ids(h.to_arrow())))
+            except NotFound:
+                gone.append(snap.snapshot_id)
 
     sched.spawn("r-handle", pinned_handle)
     sched.spawn("r-id", pinned_by_id)
@@ -94,12 +108,29 @@ def run(seed: int):
         )
     store.hook = None
     hist = check_history(store, logs, replay_hint(seed))
+    retained = {s.snapshot_id for s in Table.load(store).snapshots()}
+    for sid in gone:
+        assert sid not in retained, f"{replay_hint(seed)}: a retained snapshot lost its files"
     for kind, sid, rows in observations:
         assert rows == sorted(hist.model[sid]), (
             f"{replay_hint(seed)}: {kind} reader saw rows not in snapshot {sid}"
         )
     count_examples(2, len(observations))
     return observations
+
+
+def expirer(store, sched, name, n, protect, log):
+    def go():
+        t = open_table(store, sched, name)
+        for _ in range(n):
+            for _wait in range(40):
+                if len(t.refresh().snapshots) >= 4:
+                    break
+            attempt(
+                log, "expire", None, lambda: t.expire_snapshots(retain_last=1, protect=[protect])
+            )
+
+    return go
 
 
 @pytest.mark.parametrize("seed", range(N_SEEDS))

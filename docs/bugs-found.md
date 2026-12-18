@@ -11,28 +11,47 @@ Every entry is a real failure produced by a test in this repository, with the se
 - **Cause:** `Table.append` turned a list of dicts into Arrow with `pa.Table.from_pylist(rows, schema=...)`, which ignores keys that are not in the schema. The check for unknown columns in `schema.conform` never saw them.
 - **Fix:** `Table._rows` compares the dict keys with the schema and raises `SchemaError` naming the unknown columns, for append, upsert and overwrite.
 
+### 2. Snapshot expiry reported failure after a successful commit (milestone 6)
+
+- **Found by:** `tests/test_gc.py::test_gc_never_deletes_needed_files`, seed 3000071 (the test's seed is `3_000_000 + index`; rerun with `uv run pytest "tests/test_gc.py::test_gc_never_deletes_needed_files[71]"`).
+- **Symptom:** the expiring writer raised `NotFound` on a manifest list of a snapshot it had just expired.
+- **Cause:** after the expiry commit landed, a concurrent orphan sweep (no minimum age) saw the expired snapshot's files as unreachable and deleted them. The expiry's own clean-up then tried to read those manifest lists to find what to delete. No needed file was lost, but a committed expiry was reported to its caller as an error.
+- **Fix:** when computing what expired snapshots reached, files that are already gone are skipped (`reachable(..., missing_ok=True)`). Reachability of retained snapshots stays strict, so a missing retained file still raises. The orphan sweep got the matching fix: if a concurrent expiry deletes files of snapshots its metadata still lists, it re-reads a newer version, which keeps the lease-before-metadata ordering intact.
+
+### 3. A writer with a stale base crashed when expiry removed its base snapshot's files (milestone 6)
+
+- **Found by:** `tests/test_isolation.py::test_readers_see_whole_snapshots`, seeds 2000081 and 2000127 (`uv run pytest "tests/test_isolation.py::test_readers_see_whole_snapshots[81]"`), as soon as an expirer joined that workload.
+- **Symptom:** an appender (seed 2000081) and a rollback (seed 2000127) died with `NotFound` on a manifest list.
+- **Cause:** the writer loaded version N, another commit made N's snapshot non-current, and an expiry removed that snapshot and deleted its manifest list. The writer then built its manifests on top of its stale base and read the deleted file. The commit engine only rebased after a lost claim, not after this.
+- **Fix:** `run_commit` treats `NotFound` while building on a base as a lost race when a newer version exists: it validates against the concurrent commits and rebases (a rollback whose target was expired then fails with `CommitConflict`). If no newer version exists, the error is raised, because then it would be real damage. `NotFound` while preparing (reading base data files) becomes `CommitConflict`, and so does a concurrent snapshot whose files are gone during validation.
+- **Why property 9 did not find it:** its workload had no rollbacks and its appends rarely kept a stale base across an expiry. The isolation workload did both.
+
 ### Milestones 1 to 4
 
 The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
 
 ## Test sensitivity checks
 
-`tests/mutants.py` holds deliberately broken variants of Floe, each disabling one rule from DESIGN.md. `make mutants` runs the whole suite under each one (`FLOE_MUTANT=<name>`, 60 seeds per simulation workload, Hypothesis `dev` profile) and fails if any mutant survives. Result on 2026-12-18:
+`tests/mutants.py` holds deliberately broken variants of Floe, each disabling one rule from DESIGN.md. `make mutants` runs the whole suite under each one (`FLOE_MUTANT=<name>`, 60 seeds per simulation workload, Hypothesis `dev` profile) and fails if any mutant survives. Result on 2026-12-18 (raw output in `results/mutation-check.txt`):
 
 | Mutant | Rule it breaks | Failing tests | Caught in |
 |---|---|---|---|
-| delete-ignores-concurrent-rows | serializable check on rows added concurrently (ADR-007) | 27 | concurrency, conflicts, isolation |
-| rollback-conflicts-disabled | rollback conflicts with any concurrent commit | 6 | concurrency, conflicts |
-| no-validation-dead-removals-skipped | no conflict checks, and removing a dead file is silently skipped | 64 | concurrency, conflicts, isolation |
-| ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 89 | commit faults, concurrency, isolation |
-| pointer-published-before-metadata | the version is claimed only after its metadata is written | 106 | atomicity, commit faults, concurrency, isolation |
+| delete-ignores-concurrent-rows | serializable check on rows added concurrently (ADR-007) | 35 | concurrency, conflicts, gc, isolation |
+| rollback-conflicts-disabled | rollback conflicts with any concurrent commit | 7 | concurrency, conflicts, isolation |
+| no-validation-dead-removals-skipped | no conflict checks, and removing a dead file is silently skipped | 74 | compaction, concurrency, conflicts, gc, isolation |
+| ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 110 | commit faults, compaction, concurrency, gc, isolation |
+| pointer-published-before-metadata | the version is claimed only after its metadata is written | 182 | atomicity, commit faults, compaction, concurrency, gc, isolation, model |
 | time-travel-off-by-one | the snapshot as of T includes a snapshot committed at T | 3 | model, table |
-| rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model |
-| readers-not-pinned | a table handle reads the version it loaded | 63 | isolation, model, table |
-| pruning-ignores-nan | a file holding NaN cannot be skipped by a comparison (NaN sorts above every value) | 1 | pruning |
-| projection-keeps-strict-bounds | `ts < v` projects to `day(ts) <= day(v)`, not `<` | 1 | pruning (unit test) |
+| rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model, schema |
+| readers-not-pinned | a table handle reads the version it loaded | 64 | isolation, model, table |
+| pruning-ignores-nan | a file holding NaN cannot be skipped by a comparison (NaN sorts above every value) | 6 | model, pruning, schema |
+| projection-keeps-strict-bounds | `ts < v` projects to `day(ts) <= day(v)`, not `<` | 3 | model, pruning |
+| gc-ignores-leases | orphan removal spares files of live commits (ADR-006) | 29 | gc |
+| expire-deletes-shared-files | expiry deletes only files no retained snapshot reaches | 109 | atomicity, gc, isolation, model |
+| commit-fence-disabled | a writer past its lease must not claim (ADR-006) | 17 | commit faults, gc |
+| compaction-keeps-lost-bins | compaction drops bins whose inputs a concurrent commit removed | 50 | compaction, gc |
 
-All 10 were caught. The two pruning mutants were added in milestone 4 and checked against the whole suite on their own. A mutant that no test catches would be listed here as a gap.
+All 14 mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
 
 ## Weaknesses found in the tests themselves
 

@@ -62,6 +62,8 @@ class Change:
     detail: dict[str, Any] = field(default_factory=dict)
     # Rollback: start from this snapshot's manifests instead of the current snapshot's.
     source_snapshot: Snapshot | None = None
+    # Expiry: snapshots to remove from the metadata (never the current one).
+    expire: frozenset[int] = frozenset()
 
 
 @dataclass
@@ -98,19 +100,29 @@ class ConcurrentCommit:
         if snap is None:
             return []
         out = []
-        for ref in read_manifest_list(self.env, snap.manifest_list).manifests:
-            if ref.added_snapshot_id != snap.snapshot_id:
-                continue  # only manifests written by this snapshot can hold its added files
-            for e in read_manifest(self.env, ref.path).entries:
-                if e.status == ADDED and e.snapshot_id == snap.snapshot_id:
-                    out.append(e.file)
+        try:
+            for ref in read_manifest_list(self.env, snap.manifest_list).manifests:
+                if ref.added_snapshot_id != snap.snapshot_id:
+                    continue  # only manifests written by this snapshot can hold its added files
+                for e in read_manifest(self.env, ref.path).entries:
+                    if e.status == ADDED and e.snapshot_id == snap.snapshot_id:
+                        out.append(e.file)
+        except NotFound as e:
+            raise CommitConflict(
+                f"cannot validate against version {self.version}: its snapshot was expired"
+            ) from e
         return out
 
     def removed_files(self) -> set[str]:
         snap = self.snapshot
         if snap is None:
             return set()
-        return set(read_manifest_list(self.env, snap.manifest_list).removed_files)
+        try:
+            return set(read_manifest_list(self.env, snap.manifest_list).removed_files)
+        except NotFound as e:
+            raise CommitConflict(
+                f"cannot validate against version {self.version}: its snapshot was expired"
+            ) from e
 
 
 class Operation(ABC):
@@ -268,6 +280,14 @@ def materialize(
     now = env.clock.now_ms()
     meta = base
 
+    if change.expire:
+        if base.current_snapshot_id in change.expire:
+            raise ValueError("the current snapshot cannot be expired")
+        meta = meta.evolve(
+            snapshots=tuple(s for s in meta.snapshots if s.snapshot_id not in change.expire),
+            snapshot_log=tuple(e for e in meta.snapshot_log if e[1] not in change.expire),
+        )
+
     if change.new_schema is not None:
         s = change.new_schema
         meta = meta.evolve(
@@ -371,13 +391,39 @@ def run_commit(env: Env, op: Operation, *, max_attempts: int | None = None) -> C
     try:
         store.put(
             lease,
-            dumps({"commit_id": commit_id, "started_ms": env.clock.now_ms(), "ttl_ms": ttl_ms}),
+            dumps(
+                {
+                    "commit_id": commit_id,
+                    "started_ms": env.clock.now_ms(),
+                    "ttl_ms": ttl_ms,
+                    "base_version": base.version,
+                }
+            ),
         )
-        op.prepare(ctx, base)
+        try:
+            op.prepare(ctx, base)
+        except NotFound as e:
+            # Files of the base snapshot vanished: snapshot expiry removed them
+            # after a newer commit made the base stale. Re-plan from scratch.
+            raise CommitConflict(f"base version {base.version} is no longer readable") from e
         while True:
             attempt += 1
             change = op.build(base)
-            new_meta, meta_path = materialize(ctx, base, change, attempt)
+            try:
+                new_meta, meta_path = materialize(ctx, base, change, attempt)
+            except NotFound as e:
+                # The base is stale and snapshot expiry deleted files of its
+                # snapshots. That can only happen once a newer version exists,
+                # so treat it like a lost race: validate and rebase.
+                latest = load_latest(env)
+                if latest.version == base.version:
+                    raise
+                if attempt >= attempts_allowed:
+                    raise CommitConflict(
+                        f"commit {commit_id} gave up after {attempt} attempts"
+                    ) from e
+                base = _rebase(env, op, commit_id, attempt, base, latest)
+                continue
 
             elapsed_ms = (env.clock.monotonic() - started) * 1000
             if elapsed_ms > ttl_ms - margin_ms:
@@ -399,20 +445,7 @@ def run_commit(env: Env, op: Operation, *, max_attempts: int | None = None) -> C
             if attempt >= attempts_allowed:
                 raise CommitConflict(f"commit {commit_id} gave up after {attempt} attempts")
             latest = load_latest(env, at_least=base.version + 1)
-            concurrent = [
-                ConcurrentCommit(env, v, load_version(env, v))
-                for v in range(base.version + 1, latest.version + 1)
-            ]
-            op.validate(base, latest, concurrent)
-            env.emit(
-                "commit.retry",
-                commit_id=commit_id,
-                operation=op.name,
-                attempt=attempt,
-                new_base=latest.version,
-            )
-            base = latest
-            env.clock.sleep(min(0.2, 0.002 * (2**attempt)) * (0.5 + env.rng.random()))
+            base = _rebase(env, op, commit_id, attempt, base, latest)
     except Exception as e:
         try:
             store.delete(lease)
@@ -443,6 +476,31 @@ def run_commit(env: Env, op: Operation, *, max_attempts: int | None = None) -> C
     return CommitResult(
         new_meta.version, new_meta, new_meta.last_commit.snapshot_id, commit_id, attempt
     )
+
+
+def _rebase(
+    env: Env,
+    op: Operation,
+    commit_id: str,
+    attempt: int,
+    base: TableMetadata,
+    latest: TableMetadata,
+) -> TableMetadata:
+    """Validate ``op`` against every commit in (base, latest], back off, return the new base."""
+    concurrent = [
+        ConcurrentCommit(env, v, load_version(env, v))
+        for v in range(base.version + 1, latest.version + 1)
+    ]
+    op.validate(base, latest, concurrent)
+    env.emit(
+        "commit.retry",
+        commit_id=commit_id,
+        operation=op.name,
+        attempt=attempt,
+        new_base=latest.version,
+    )
+    env.clock.sleep(min(0.2, 0.002 * (2**attempt)) * (0.5 + env.rng.random()))
+    return latest
 
 
 def read_lease(env: Env, commit_id: str) -> dict[str, Any] | None:

@@ -68,6 +68,8 @@ OPS = {
         lambda o: (o.schema(("rename", "fare", "price")), o.schema(("add", "tip"))),
     ),
     "compact": (lambda t, snaps: t.commit(compact_op()), lambda o: o.compact()),
+    "binpack": (lambda t, snaps: t.compact(target_file_bytes=10**6), lambda o: o.compact()),
+    "expire": (lambda t, snaps: t.expire_snapshots(retain_last=1), lambda o: None),
     "rollback": (lambda t, snaps: t.rollback_to(snaps[0]), lambda o: o.rollback(0)),
 }
 

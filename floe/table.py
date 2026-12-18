@@ -11,8 +11,17 @@ import pyarrow as pa
 from .clock import Clock
 from .commit import CommitResult, Operation, claim, run_commit
 from .env import Env, Listener
-from .errors import SchemaError, TableExists
+from .errors import NothingToCommit, SchemaError, TableExists
 from .expr import TRUE, Expr, refs
+from .gc import (
+    DEFAULT_KEEP_METADATA,
+    DEFAULT_ORPHAN_MIN_AGE_MS,
+    ExpireResult,
+    ExpireSnapshotsOp,
+    OrphanReport,
+    delete_expired_files,
+    remove_orphans,
+)
 from .io import read_data_file
 from .log import load_latest
 from .metadata import (
@@ -26,6 +35,7 @@ from .metadata import (
     metadata_path,
 )
 from .ops import AppendOp, RollbackOp, SchemaChangeOp, delete_op, overwrite_op, upsert_op
+from .ops.compact import DEFAULT_TARGET_FILE_BYTES, CompactOp
 from .partition import PartitionSpec
 from .plan import ScanPlan, plan_scan
 from .query import filter_rows, run_sql
@@ -227,6 +237,72 @@ class Table:
 
     def reorder_columns(self, names: Sequence[str]) -> CommitResult:
         return self.alter(("reorder", list(names)))
+
+    # Maintenance
+
+    def compact(
+        self,
+        *,
+        target_file_bytes: int | None = None,
+        min_input_files: int = 2,
+        filter: Expr | str | None = None,
+        max_rows_per_file: int | None = None,
+    ) -> CommitResult | None:
+        """Bin-pack small files per partition. Returns None if there was nothing to do."""
+        kw: dict[str, Any] = self._kw(max_rows_per_file)
+        target = target_file_bytes or self._meta.prop(
+            "write.target-file-bytes", DEFAULT_TARGET_FILE_BYTES
+        )
+        op = CompactOp(
+            target_file_bytes=target, min_input_files=min_input_files, filter=filter, **kw
+        )
+        try:
+            return self.commit(op)
+        except NothingToCommit:
+            return None
+
+    def expire_snapshots(
+        self,
+        *,
+        older_than_ms: int | None = None,
+        retain_last: int = 1,
+        protect: Iterable[int] = (),
+    ) -> ExpireResult | None:
+        """Drop old snapshots from the metadata, then delete files only they reached.
+
+        The current snapshot, the newest ``retain_last`` and any in ``protect``
+        are kept. Readers still reading an expired snapshot may fail with
+        ``NotFound`` once its files are deleted; they never see other rows.
+        """
+        op = ExpireSnapshotsOp(older_than_ms, retain_last, protect)
+        try:
+            r = self.commit(op)
+        except NothingToCommit:
+            return None
+        deleted = delete_expired_files(self.env, op, r.metadata)
+        return ExpireResult(
+            r.version, r.commit_id, sorted(s.snapshot_id for s in op.expired), deleted
+        )
+
+    def remove_orphans(
+        self,
+        *,
+        min_age_ms: int | None = None,
+        keep_metadata: int | None = None,
+        dry_run: bool = False,
+    ) -> OrphanReport:
+        """Delete unreachable files older than ``min_age_ms`` not owned by a live commit."""
+        meta = self.refresh()
+        return remove_orphans(
+            self.env,
+            min_age_ms=min_age_ms
+            if min_age_ms is not None
+            else meta.prop("gc.orphan.min-age-ms", DEFAULT_ORPHAN_MIN_AGE_MS),
+            keep_metadata=keep_metadata
+            if keep_metadata is not None
+            else meta.prop("gc.metadata.keep", DEFAULT_KEEP_METADATA),
+            dry_run=dry_run,
+        )
 
     def rollback_to(self, snapshot_id: int) -> CommitResult:
         """Make an older snapshot's contents current again, as a new snapshot."""

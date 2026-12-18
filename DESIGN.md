@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 4; section 5 except the expiry rows; sections 7.1 to 7.4 and 7.6; and the test plan for properties 1 to 6 and 8 (milestones 1 to 5). The expiry rows of section 5, and sections 6.1 and 7.5, are design only.
+Status: approved 2026-12-18. Built: sections 2 to 7 and the test plan for properties 1 to 9 (milestones 1 to 6). Stretch goals (merge-on-read delete files, partition evolution) are not built.
 
 ---
 
@@ -232,6 +232,10 @@ The hard case is an orphan sweep racing a slow commit: the commit's new data fil
 3. A writer refuses to claim a version (step 6) once its commit has run longer than `lease_ttl - safety_margin`, so a file it wrote can never become reachable after its lease has expired.
 
 The limit, stated plainly: rule 3 assumes the gap between the fence check and the claim is shorter than `safety_margin`, and that writers and the GC agree on elapsed time within that margin. On one machine this holds. Across machines it would need bounded clock skew, which Floe does not test. Iceberg leaves this to an operator-chosen `older_than`; Floe adds the lease and fence so the property test can check it (ADR-006).
+
+The sweep reads in a fixed order: list files, then list leases, then read the latest metadata. A writer deletes its lease only after its claim, so any file the sweep listed is covered either by a lease it saw or by a claim the later metadata read sees. If a concurrent expiry deletes files of snapshots the sweep's metadata still lists, the sweep re-reads a newer version. It also keeps the committed metadata of every version at or after the base version recorded in a live lease, because that writer will need those versions to validate.
+
+Expiry can also remove the files of a writer's base snapshot while the writer is still working on it (the base has gone stale and a newer snapshot is current). The commit engine treats a missing base file as a lost race: it validates against the newer versions and rebases, and fails with `CommitConflict` if the operation no longer holds (for example a rollback whose target was expired). Readers still reading an expired snapshot may fail with `NotFound`; they never see other rows. `expire_snapshots(protect=[...])` keeps chosen snapshots, like a tag.
 
 Old `log/vN.json` pointers are kept (about 150 bytes each). Metadata files older than the last `metadata.keep` versions are deleted; their pointers then dangle, which is fine because only the latest pointer is ever followed.
 

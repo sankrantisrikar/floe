@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from floe import AmbiguousError, CommitConflict, CommitFenced, Crash, Table
+from floe import AmbiguousError, CommitConflict, CommitFenced, Crash, NothingToCommit, Table
 from floe.env import Env
 from floe.io import read_data_file, write_data_files
 from floe.log import latest_version, load_version, read_pointer
@@ -144,6 +144,10 @@ def attempt(log: Log, kind: str, batch: int | None, fn) -> str:
     except (CommitConflict, CommitFenced):
         log.record(kind, batch, FAILED)
         return FAILED
+    except NothingToCommit:
+        return "noop"
+    if r is None:  # Table.compact / expire_snapshots with nothing to do
+        return "noop"
     log.record(kind, batch, ACKED, r.commit_id)
     return ACKED
 
@@ -174,6 +178,8 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
     env = Env(store)
     v_max = latest_version(env)
     assert v_max >= 1, context
+    # Snapshot expiry may have deleted the files of expired snapshots; read only retained ones.
+    retained = {s.snapshot_id for s in load_version(env, v_max).snapshots}
     # A multiset of row ids: an append is not idempotent, so a batch appended
     # after an upsert inserted it really is in the table twice.
     state: Counter[int] = Counter()
@@ -188,11 +194,19 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
         assert meta.version == v, context
         lc = meta.last_commit
         assert lc.commit_id == ptr.commit_id, context
-        if prev is not None:
+        op, detail = lc.operation, lc.detail
+        if prev is not None and op == "expire":
+            gone = set(detail["expired_snapshot_ids"])
+            assert prev.current_snapshot_id not in gone, (
+                f"{context}: v{v} expired the current snapshot"
+            )
+            assert meta.snapshots == tuple(
+                s for s in prev.snapshots if s.snapshot_id not in gone
+            ), f"{context}: v{v} expiry changed more than it expired"
+        elif prev is not None:
             assert meta.snapshots[: len(prev.snapshots)] == prev.snapshots, (
                 f"{context}: v{v} rewrote history"
             )
-        op, detail = lc.operation, lc.detail
         if op == "append":
             state = state + Counter(batch_rows(detail["batch"]))
         elif op == "delete":
@@ -204,7 +218,7 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
             state = state.copy()
             for r in batch_rows(detail["batch"]):
                 state[r] = 1
-        elif op == "schema":
+        elif op in ("schema", "expire"):
             pass
         elif op == "rollback":
             state = Counter(model[detail["target_snapshot_id"]])
@@ -219,6 +233,10 @@ def check_history(store, logs: list[Log], context: str = "") -> History:
             )
             expected = sorted(state.elements())
             model[lc.snapshot_id] = tuple(expected)
+            if lc.snapshot_id not in retained:
+                commits.append((v, op, detail, lc.commit_id))
+                prev = meta
+                continue
             actual = row_ids(Scan(env, meta, snap, meta.schema).to_arrow())
             got = Counter(actual)
             assert actual == expected, (

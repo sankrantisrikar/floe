@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import floe.commit as commit_mod
 import floe.conflicts as conflicts_mod
+import floe.gc as gc_mod
 import floe.metadata as metadata_mod
+import floe.ops.compact as compact_mod
 import floe.ops.rollback as rollback_mod
 import floe.plan as plan_mod
 import floe.table as table_mod
@@ -157,6 +159,58 @@ def _projection_keeps_strict_bounds():
     plan_mod._INCLUSIVE = {"=": "=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 
 
+def _gc_ignores_leases():
+    """Orphan removal no longer recognises files of in-flight commits."""
+    gc_mod.commit_id_of = lambda path: None
+
+
+def _expire_deletes_shared_files():
+    """Delete everything the expired snapshots reached, even files retained ones share."""
+
+    def delete_expired_files(env, op, committed):
+        doomed = gc_mod.reachable(env, op.expired)
+        for p in sorted(doomed):
+            env.store.delete(p)
+        return sorted(doomed)
+
+    table_mod.delete_expired_files = delete_expired_files
+
+
+def _commit_fence_disabled():
+    """A writer claims even after its lease expired."""
+    real = metadata_mod.TableMetadata.prop
+
+    def prop(self, key, default):
+        if key == "commit.lease.margin-ms":
+            return -(10**15)
+        return real(self, key, default)
+
+    metadata_mod.TableMetadata.prop = prop
+
+
+def _compaction_keeps_lost_bins():
+    """Compaction commits every bin after losing a race, and the engine skips dead removals."""
+    real_check = conflicts_mod.check
+    compact_mod.CompactOp.validate = lambda self, base, latest, concurrent: real_check(
+        "compact", base=base, latest=latest, concurrent=concurrent
+    )
+    real = commit_mod._build_snapshot_manifests
+
+    def build(ctx, base, change, snapshot_id, attempt):
+        if change.operation == "compact":
+            live = set()
+            snap = base.current_snapshot()
+            if snap:
+                for ref in commit_mod.read_manifest_list(ctx.env, snap.manifest_list).manifests:
+                    live |= {
+                        e.file.path for e in commit_mod.read_manifest(ctx.env, ref.path).entries
+                    }
+            change.removed = {p for p in change.removed if p in live}
+        return real(ctx, base, change, snapshot_id, attempt)
+
+    commit_mod._build_snapshot_manifests = build
+
+
 MUTANTS = {
     "delete-ignores-concurrent-rows": _delete_ignores_concurrent_rows,
     "rollback-conflicts-disabled": _rollback_conflicts_disabled,
@@ -168,6 +222,10 @@ MUTANTS = {
     "readers-not-pinned": _readers_not_pinned,
     "pruning-ignores-nan": _pruning_ignores_nan,
     "projection-keeps-strict-bounds": _projection_keeps_strict_bounds,
+    "gc-ignores-leases": _gc_ignores_leases,
+    "expire-deletes-shared-files": _expire_deletes_shared_files,
+    "commit-fence-disabled": _commit_fence_disabled,
+    "compaction-keeps-lost-bins": _compaction_keeps_lost_bins,
 }
 
 

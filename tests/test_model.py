@@ -31,7 +31,7 @@ from hypothesis.stateful import (
     rule,
 )
 
-from floe import Crash, Fault, LocalStore, LogicalClock, SimStore, Table
+from floe import Crash, Fault, LocalStore, LogicalClock, SimStore, SnapshotNotFound, Table
 from floe.store import FaultyStore
 
 from conftest import TRIPS_SCHEMA, count_examples
@@ -81,6 +81,7 @@ class TableMachine(RuleBasedStateMachine):
         self.snap_ids: list[int] = []  # parallel to oracle.snapshots
         self.next_id = 0
         self.pinned: list[tuple[Table, int]] = []
+        self.expired: set[int] = set()  # oracle snapshot indexes removed by expiry
         self._do("append", (self.make_rows(first), 7))
         count_examples(4)
 
@@ -122,6 +123,10 @@ class TableMachine(RuleBasedStateMachine):
             )
         if kind == "compact":
             return self.table.commit(compact_op())
+        if kind == "binpack":
+            return self.table.compact(target_file_bytes=arg)
+        if kind == "expire":
+            return self.table.expire_snapshots(retain_last=arg)
         if kind == "rollback":
             return self.table.rollback_to(self.snap_ids[arg])
         raise AssertionError(kind)
@@ -136,7 +141,7 @@ class TableMachine(RuleBasedStateMachine):
         if kind == "overwrite":
             pred, rows = arg
             return self.oracle.overwrite(lambda r: matches_py(pred, r), rows)
-        if kind == "compact":
+        if kind in ("compact", "binpack"):
             return self.oracle.compact()
         if kind == "rollback":
             return self.oracle.rollback(arg)
@@ -144,8 +149,23 @@ class TableMachine(RuleBasedStateMachine):
 
     def _do(self, kind, arg):
         r = self._apply(kind, arg)
+        if kind == "expire":
+            if r is not None:
+                self._expired(r.expired_snapshot_ids)
+            return
+        if r is None:  # bin-packing found nothing to do: no commit
+            return
         self._model(kind, arg)
         self.snap_ids.append(r.snapshot_id)
+
+    def _expired(self, ids):
+        gone = set(ids)
+        self.expired |= {k for k, sid in enumerate(self.snap_ids) if sid in gone}
+        self.pinned = [(h, k) for h, k in self.pinned if k not in self.expired]
+        event("expire committed")
+
+    def retained(self) -> list[int]:
+        return [k for k in range(len(self.snap_ids)) if k not in self.expired]
 
     @rule(values=st.lists(row_values(), max_size=25), split=st.integers(1, 30))
     def append(self, values, split):
@@ -192,10 +212,20 @@ class TableMachine(RuleBasedStateMachine):
     def compact(self):
         self._do("compact", None)
 
+    @rule(size=st.sampled_from([1_000, 4_000, 1_000_000]))
+    def binpack(self, size):
+        """Table.compact: bin-packing per partition (property 7: contents unchanged)."""
+        self._do("binpack", size)
+
+    @precondition(lambda self: len(self.snap_ids) >= 3)
+    @rule(keep=st.integers(1, 3))
+    def expire(self, keep):
+        self._do("expire", keep)
+
     @precondition(lambda self: self.snap_ids)
     @rule(data=st.data())
     def rollback(self, data):
-        self._do("rollback", data.draw(st.integers(0, len(self.snap_ids) - 1), label="target"))
+        self._do("rollback", data.draw(st.sampled_from(self.retained()), label="target"))
 
     @rule(
         data=st.data(),
@@ -216,7 +246,7 @@ class TableMachine(RuleBasedStateMachine):
         elif kind == "rollback":
             if not self.snap_ids:
                 return
-            arg = data.draw(st.integers(0, len(self.snap_ids) - 1))
+            arg = data.draw(st.sampled_from(self.retained()))
         else:
             arg = None
         old_version = self.table.refresh().version
@@ -262,14 +292,18 @@ class TableMachine(RuleBasedStateMachine):
     @precondition(lambda self: self.snap_ids)
     @rule(data=st.data())
     def time_travel(self, data):
-        """Property 5 for one random snapshot, by id and by timestamp."""
-        k = data.draw(st.integers(0, len(self.snap_ids) - 1), label="k")
+        """Property 5 for one random retained snapshot, by id and by timestamp."""
+        k = data.draw(st.sampled_from(self.retained()), label="k")
         self.check_snapshot(self.reopen(), k)
         count_examples(5)
 
     # Checks -----------------------------------------------------------------
 
     def check_snapshot(self, t: Table, k: int):
+        if k in self.expired:
+            with pytest.raises(SnapshotNotFound):
+                t.scan(snapshot_id=self.snap_ids[k])
+            return
         expected = canon(self.oracle.snapshots[k], COLUMNS)
         sid = self.snap_ids[k]
         assert rows_of(t.scan(snapshot_id=sid).to_arrow()) == expected, f"snapshot {k} by id"
@@ -277,7 +311,7 @@ class TableMachine(RuleBasedStateMachine):
         assert rows_of(t.scan(as_of_ms=snap.timestamp_ms).to_arrow()) == expected, (
             f"snapshot {k} by time"
         )
-        if k + 1 < len(self.snap_ids):
+        if k + 1 < len(self.snap_ids) and k + 1 not in self.expired:
             nxt = t.metadata.snapshot_by_id(self.snap_ids[k + 1]).timestamp_ms
             assert t.metadata.snapshot_as_of(nxt - 1).snapshot_id == sid
 
@@ -295,9 +329,10 @@ class TableMachine(RuleBasedStateMachine):
         if not hasattr(self, "table"):
             return
         meta = self.reopen().metadata
-        assert [s.snapshot_id for s in meta.snapshots] == self.snap_ids
+        kept = self.retained()
+        assert [s.snapshot_id for s in meta.snapshots] == [self.snap_ids[k] for k in kept]
         parents = [s.parent_id for s in meta.snapshots]
-        assert parents == ([None] + self.snap_ids[:-1] if self.snap_ids else [])
+        assert parents == [self.snap_ids[k - 1] if k else None for k in kept]
         summary = meta.current_snapshot().summary if meta.snapshots else {"total_rows": 0}
         assert summary["total_rows"] == len(self.oracle.current)
 
@@ -323,4 +358,4 @@ class TableMachine(RuleBasedStateMachine):
             shutil.rmtree(self.dir, ignore_errors=True)
 
 
-TestTableModel = pytest.mark.prop(1, 2, 4, 5)(TableMachine.TestCase)
+TestTableModel = pytest.mark.prop(1, 2, 4, 5, 7)(TableMachine.TestCase)

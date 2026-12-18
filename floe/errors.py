@@ -54,3 +54,7 @@ class CommitFenced(FloeError):
 
 class SnapshotNotFound(FloeError):
     pass
+
+
+class NothingToCommit(FloeError):
+    """The operation found no work to do (for example, no files to compact)."""
