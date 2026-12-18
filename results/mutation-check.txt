@@ -1,13 +1,14 @@
 CAUGHT   delete-ignores-concurrent-rows: 35 failing tests in tests/test_concurrency.py, tests/test_conflicts.py, tests/test_gc.py, tests/test_isolation.py
 CAUGHT   rollback-conflicts-disabled: 7 failing tests in tests/test_concurrency.py, tests/test_conflicts.py, tests/test_isolation.py
 CAUGHT   no-validation-dead-removals-skipped: 74 failing tests in tests/test_compaction.py, tests/test_concurrency.py, tests/test_conflicts.py, tests/test_gc.py, tests/test_isolation.py
-CAUGHT   ambiguous-claim-treated-as-lost: 110 failing tests in tests/test_commit_faults.py, tests/test_compaction.py, tests/test_concurrency.py, tests/test_gc.py, tests/test_isolation.py
-CAUGHT   pointer-published-before-metadata: 182 failing tests in tests/test_atomicity.py, tests/test_commit_faults.py, tests/test_compaction.py, tests/test_concurrency.py, tests/test_gc.py, tests/test_isolation.py, tests/test_model.py
+CAUGHT   ambiguous-claim-treated-as-lost: 112 failing tests in tests/test_commit_faults.py, tests/test_compaction.py, tests/test_concurrency.py, tests/test_gc.py, tests/test_isolation.py
+CAUGHT   unresolved-claim-reported-as-not-committed: 2 failing tests in tests/test_commit_faults.py
+CAUGHT   pointer-published-before-metadata: 184 failing tests in tests/test_api.py, tests/test_atomicity.py, tests/test_commit_faults.py, tests/test_compaction.py, tests/test_concurrency.py, tests/test_gc.py, tests/test_isolation.py, tests/test_model.py
 CAUGHT   time-travel-off-by-one: 3 failing tests in tests/test_model.py, tests/test_table.py
 CAUGHT   rollback-restores-wrong-snapshot: 21 failing tests in tests/test_concurrency.py, tests/test_conflicts.py, tests/test_isolation.py, tests/test_model.py, tests/test_schema.py
 CAUGHT   readers-not-pinned: 64 failing tests in tests/test_isolation.py, tests/test_model.py, tests/test_table.py
-CAUGHT   pruning-ignores-nan: 6 failing tests in tests/test_model.py, tests/test_pruning.py, tests/test_schema.py
-CAUGHT   projection-keeps-strict-bounds: 3 failing tests in tests/test_model.py, tests/test_pruning.py
+CAUGHT   pruning-ignores-nan: 7 failing tests in tests/test_api.py, tests/test_model.py, tests/test_pruning.py, tests/test_schema.py
+CAUGHT   projection-keeps-strict-bounds: 2 failing tests in tests/test_pruning.py
 CAUGHT   gc-ignores-leases: 29 failing tests in tests/test_gc.py
 CAUGHT   expire-deletes-shared-files: 109 failing tests in tests/test_atomicity.py, tests/test_gc.py, tests/test_isolation.py, tests/test_model.py
 CAUGHT   commit-fence-disabled: 17 failing tests in tests/test_commit_faults.py, tests/test_gc.py

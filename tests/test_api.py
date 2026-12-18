@@ -112,3 +112,22 @@ def test_results_endpoint(client):
     c, _ = client
     r = c.get("/api/results").json()
     assert "test_report" in r and "benchmarks" in r
+
+
+def test_generators_follow_schema_changes(client):
+    """After a rename, drop and add, the demo writers still append, mapping
+    generated columns to the table by column id."""
+    c, root = client
+    steps = [["rename", "zone", "area"], ["drop", "dropoff_ts"], ["add", "surge", "double"]]
+    assert c.post("/api/trips/schema", json={"steps": steps}).status_code == 200
+    before = Table.load(LocalStore(root / "trips")).scan().count()
+    assert c.post("/api/trips/append", json={"rows": 20}).status_code == 200
+    assert c.post("/api/trips/upsert", json={"rows": 5}).status_code == 200
+    r = c.post("/api/trips/lab/writers", json={"writers": 2, "commits": 1, "rows": 10}).json()
+    assert r["failed"] == 0
+    x = c.post("/api/trips/lab/crash", json={"at": 99, "rows": 7}).json()  # completes, no crash
+    assert x["crashed"] is False and x["outcome"] == "new"
+    t = Table.load(LocalStore(root / "trips"))
+    assert t.scan().count() == before + 20 + 5 + 20 + 7
+    areas = t.query("SELECT count(*) AS n FROM t WHERE area IS NULL").column("n")[0].as_py()
+    assert areas == 0  # renamed column keeps receiving values

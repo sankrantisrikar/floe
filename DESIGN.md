@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 10 and the test plan for properties 1 to 9 (milestones 1 to 7). Stretch goals (merge-on-read delete files, partition evolution) are not built.
+Status: approved 2026-12-18. Built: sections 2 to 10, the test plan for properties 1 to 9 and the measurements in section 9 (milestones 1 to 8). Results are in the README and `results/`. Stretch goals (merge-on-read delete files, partition evolution) are not built.
 
 ---
 
@@ -333,8 +333,8 @@ Each benchmark writes a JSON file under `results/` that includes the hardware (`
 
 | Benchmark | Method |
 |---|---|
-| Commit throughput and retry rate at 1, 2, 4, 8, 16 writers | Separate processes appending small batches to a LocalStore table for a fixed duration |
-| Planning time at 1K, 10K, 100K files | Tables whose manifests list that many files. Planning reads only metadata, so the 100K case uses real manifests whose entries point to small real files; the README states the file sizes |
+| Commit throughput and retry rate at 1, 2, 4, 8, 16 writers | Separate processes appending 100-row batches to a LocalStore table (fsync on) for 8 s, back to back and with a 20 ms pause; per-writer counts recorded |
+| Planning time at 1K, 10K, 100K files | Tables of that many real 10-row Parquet files, written 1,000 per commit, partitioned by day over 100 days; planning timed cold (fresh handle) and warm, with and without a one-day filter |
 | Share of files skipped | Fixed set of selective queries on partitioned and unpartitioned copies of the same data |
 | Query time before and after compaction | Table built from many small appends, timed with DuckDB, then compacted and timed again |
 | Metadata size share | Bytes under `metadata/` and `log/` over bytes under `data/` |

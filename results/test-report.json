@@ -1,0 +1,108 @@
+{
+  "generated_at": "2026-12-18T19:15:27+00:00",
+  "git_commit": "ac1c27c",
+  "git_dirty": false,
+  "python": "3.12.16",
+  "platform": "Darwin 27.0.0 arm64",
+  "hypothesis_profile": "deep",
+  "sim_seeds": 3000,
+  "totals": {
+    "tests": 15249,
+    "passed": 15249,
+    "failed": 0,
+    "skipped": 0
+  },
+  "properties": {
+    "1": {
+      "name": "Atomicity",
+      "tests": 49,
+      "passed": 49,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 772.39,
+      "examples": 4658,
+      "failures": []
+    },
+    "2": {
+      "name": "Isolation",
+      "tests": 3004,
+      "passed": 3004,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 1088.84,
+      "examples": 73760,
+      "failures": []
+    },
+    "3": {
+      "name": "No lost updates",
+      "tests": 6040,
+      "passed": 6040,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 270.54,
+      "examples": 0,
+      "failures": []
+    },
+    "4": {
+      "name": "Model equivalence",
+      "tests": 3001,
+      "passed": 3001,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 898.24,
+      "examples": 37053,
+      "failures": []
+    },
+    "5": {
+      "name": "Time travel",
+      "tests": 3003,
+      "passed": 3003,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 898.25,
+      "examples": 3484,
+      "failures": []
+    },
+    "6": {
+      "name": "Schema evolution",
+      "tests": 16,
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 1046.22,
+      "examples": 796019,
+      "failures": []
+    },
+    "7": {
+      "name": "Compaction safety",
+      "tests": 6012,
+      "passed": 6012,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 992.54,
+      "examples": 30460,
+      "failures": []
+    },
+    "8": {
+      "name": "Pruning soundness",
+      "tests": 4,
+      "passed": 4,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 116.92,
+      "examples": 4951,
+      "failures": []
+    },
+    "9": {
+      "name": "Garbage collection safety",
+      "tests": 3011,
+      "passed": 3011,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 77.1,
+      "examples": 12913,
+      "failures": []
+    }
+  },
+  "exit_status": 0
+}

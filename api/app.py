@@ -45,6 +45,7 @@ from floe import (
 )
 from floe.datasets import DATASETS, Dataset
 from floe.gc import commit_id_of
+from floe.schema import Schema
 from floe.store import FaultyStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -142,6 +143,25 @@ def store_for(name: str) -> LocalStore:
 
 _locks = {name: threading.Lock() for name in DATASETS}
 _next_key: dict[str, int] = {}
+
+
+def conform(t: Table, ds: Dataset, data: pa.Table) -> pa.Table:
+    """Map generated rows onto the table's current schema by column id.
+
+    The generators always emit the dataset's original columns. After a rename,
+    drop, add or widen, each current column takes the generated column with
+    the same id (cast to its current type); columns added later are null.
+    """
+    original = {f.id: f.name for f in Schema.from_arrow(ds.schema).fields}
+    target = t.schema.to_arrow()
+    cols = []
+    for f, af in zip(t.schema.fields, target, strict=True):
+        src = original.get(f.id)
+        if src is not None and src in data.column_names:
+            cols.append(data.column(src).cast(af.type))
+        else:
+            cols.append(pa.nulls(data.num_rows, af.type))
+    return pa.Table.from_arrays(cols, schema=target)
 
 
 def table(name: str, **kw: Any) -> Table:
@@ -309,7 +329,10 @@ class RowsBody(BaseModel):
 def append(name: str, body: RowsBody):
     ds = dataset(name)
     start = next_keys(name, body.rows)
-    r = table(name).append(ds.generate(start, body.rows, seed=start), detail={"source": "api"})
+    t = table(name)
+    r = t.append(
+        conform(t, ds, ds.generate(start, body.rows, seed=start)), detail={"source": "api"}
+    )
     return ok({"version": r.version, "snapshot_id": r.snapshot_id, "attempts": r.attempts})
 
 
@@ -337,9 +360,8 @@ def upsert(name: str, body: RowsBody):
     existing = t.query(f'SELECT "{ds.key}" AS k FROM t ORDER BY random() LIMIT {int(body.rows)}')
     keys = existing.column("k").to_pylist()
     fresh = next_keys(name, body.rows)
-    old = [ds.generate(k, 1, seed=k + 1).to_pylist()[0] for k in keys]
-    new = ds.generate(fresh, body.rows, seed=fresh).to_pylist()
-    data = pa.Table.from_pylist(old + new, schema=t.schema.to_arrow())
+    old = [ds.generate(k, 1, seed=k + 1) for k in keys]
+    data = conform(t, ds, pa.concat_tables([*old, ds.generate(fresh, body.rows, seed=fresh)]))
     r = t.upsert(data, ds.key)
     return ok(
         {
@@ -426,7 +448,9 @@ def lab_writers(name: str, body: WritersBody):
         for _ in range(body.commits):
             start = next_keys(name, body.rows)
             try:
-                r = t.append(ds.generate(start, body.rows, seed=start), detail={"writer": w})
+                r = t.append(
+                    conform(t, ds, ds.generate(start, body.rows, seed=start)), detail={"writer": w}
+                )
                 with lock:
                     counts["acked"] += 1
                     attempts.append(r.attempts)
@@ -471,7 +495,7 @@ def lab_crash(name: str, body: CrashBody):
     before = table(name)
     v0, rows0 = before.version, before.scan().count()
     start = next_keys(name, body.rows)
-    data = ds.generate(start, body.rows, seed=start)
+    data = conform(before, ds, ds.generate(start, body.rows, seed=start))
 
     # Kill the writer at its k-th write (put, put_if_absent or delete), either
     # just before that write reaches the store or just after it lands. Reads

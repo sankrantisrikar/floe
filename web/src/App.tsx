@@ -31,7 +31,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [demoOn, setDemoOn] = useState(params.get("demo") === "1");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(params.get("filter") || "");
   const refreshTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -42,7 +42,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("floe-dataset", ds);
     setSel({ travel: null, diffFrom: null, diffTo: null });
-    setFilter("");
   }, [ds]);
 
   useEffect(() => {
@@ -139,7 +138,10 @@ export default function App() {
               key={d.name}
               className={d.name === ds ? "seg on" : "seg"}
               aria-pressed={d.name === ds}
-              onClick={() => setDs(d.name)}
+              onClick={() => {
+                setDs(d.name);
+                setFilter("");
+              }}
             >
               {d.title}
             </button>

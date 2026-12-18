@@ -53,8 +53,8 @@ Expiry is a commit that removes snapshots from metadata; after it lands, files r
 - `tests/oracle.py` is a separate, deliberately simple model: a list of row multisets per snapshot.
 - `tests/test_model.py` is a Hypothesis state machine that drives Floe and the oracle with the same operations, crashes included, and compares every snapshot.
 - `floe/sim/scheduler.py` runs threads one at a time in an order chosen by a seeded RNG, on the in-memory store with injected crashes, transient errors, ambiguous results and delays. Any failure prints its seed and replays exactly.
-- `tests/mutants.py` holds 14 deliberately broken versions of Floe, each removing one safety rule. `make mutants` runs the suite against each; all 14 are caught (`results/mutation-check.txt`).
-- `docs/bugs-found.md` lists the three real library bugs the tests found, with seeds.
+- `tests/mutants.py` holds 15 deliberately broken versions of Floe, each removing one safety rule. `make mutants` runs the suite against each; all 15 are caught (`results/mutation-check.txt`).
+- `docs/bugs-found.md` lists the four real library bugs the tests found, with seeds, plus one found by hand and one found by the benchmarks.
 
 The **Safety properties** panel shows the last real `make test` run, read from `results/test-report.json`.
 
@@ -67,7 +67,7 @@ Not tested, so I do not claim it. S3 has conditional writes (`If-None-Match: *` 
 For real work, you should. Floe exists to show the mechanisms end to end in code small enough to read in an afternoon, with tests that check the hard properties directly. It borrows Iceberg's metadata tree and Delta's numbered log with a conditional put as the commit point (references in DESIGN.md). It is not compatible with either.
 
 **3. "How do you know the concurrency tests would catch a real bug?"**
-Two ways. They did catch real ones (docs/bugs-found.md, bugs 2 and 3, both race conditions with seeds). And the mutation check removes one safety rule at a time and confirms the suite fails each time. That shows the tests are sensitive to the rules I thought of; it cannot show there is no rule I missed.
+Two ways. They did catch real ones (docs/bugs-found.md: bugs 2 and 3 are race conditions, bug 4 only appeared at 3,000 seeds), each with a replayable seed. And the mutation check removes one safety rule at a time and confirms the suite fails each time. That shows the tests are sensitive to the rules I thought of; it cannot show there is no rule I missed.
 
 **4. "Where does it fall over?"**
 Contention: every writer retries against one version counter, and a rebase re-reads the metadata of each version it missed, so throughput stops scaling past a few writers (see the commit benchmark in the README). Metadata: manifests are JSON (ADR-002), so planning time grows with file count; the README shows the measured curve. Row-level operations are copy-on-write only, so a delete of one row rewrites a whole file. Single machine only.

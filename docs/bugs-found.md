@@ -39,27 +39,27 @@ The milestone 1 to 4 suites passed against the library on their first full runs 
 
 ## Test sensitivity checks
 
-`tests/mutants.py` holds deliberately broken variants of Floe, each disabling one rule from DESIGN.md. `make mutants` runs the whole suite under each one (`FLOE_MUTANT=<name>`, 60 seeds per simulation workload, Hypothesis `dev` profile) and fails if any mutant survives. Result on 2026-12-18 (raw output in `results/mutation-check.txt`):
+`tests/mutants.py` holds deliberately broken variants of Floe, each disabling one rule from DESIGN.md. `make mutants` runs the whole suite under each one (`FLOE_MUTANT=<name>`, 60 seeds per simulation workload, Hypothesis `dev` profile) and fails if any mutant survives. Result on 2026-12-19 (raw output in `results/mutation-check.txt`):
 
 | Mutant | Rule it breaks | Failing tests | Caught in |
 |---|---|---|---|
 | delete-ignores-concurrent-rows | serializable check on rows added concurrently (ADR-007) | 35 | concurrency, conflicts, gc, isolation |
 | rollback-conflicts-disabled | rollback conflicts with any concurrent commit | 7 | concurrency, conflicts, isolation |
 | no-validation-dead-removals-skipped | no conflict checks, and removing a dead file is silently skipped | 74 | compaction, concurrency, conflicts, gc, isolation |
-| ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 110 | commit faults, compaction, concurrency, gc, isolation |
-| unresolved-claim-reported-as-not-committed | after an ambiguous claim, failure to resolve it is reported as ambiguous (bug 4) | MUTANT_NEW | MUTANT_NEW_FILES |
-| pointer-published-before-metadata | the version is claimed only after its metadata is written | 182 | atomicity, commit faults, compaction, concurrency, gc, isolation, model |
+| ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 112 | commit faults, compaction, concurrency, gc, isolation |
+| unresolved-claim-reported-as-not-committed | after an ambiguous claim, failure to resolve it is reported as ambiguous (bug 4) | 2 | commit faults |
+| pointer-published-before-metadata | the version is claimed only after its metadata is written | 184 | api, atomicity, commit faults, compaction, concurrency, gc, isolation, model |
 | time-travel-off-by-one | the snapshot as of T includes a snapshot committed at T | 3 | model, table |
 | rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model, schema |
 | readers-not-pinned | a table handle reads the version it loaded | 64 | isolation, model, table |
-| pruning-ignores-nan | a file holding NaN cannot be skipped by a comparison (NaN sorts above every value) | 6 | model, pruning, schema |
-| projection-keeps-strict-bounds | `ts < v` projects to `day(ts) <= day(v)`, not `<` | 3 | model, pruning |
+| pruning-ignores-nan | a file holding NaN cannot be skipped by a comparison (NaN sorts above every value) | 7 | api, model, pruning, schema |
+| projection-keeps-strict-bounds | `ts < v` projects to `day(ts) <= day(v)`, not `<` | 2 | pruning |
 | gc-ignores-leases | orphan removal spares files of live commits (ADR-006) | 29 | gc |
 | expire-deletes-shared-files | expiry deletes only files no retained snapshot reaches | 109 | atomicity, gc, isolation, model |
 | commit-fence-disabled | a writer past its lease must not claim (ADR-006) | 17 | commit faults, gc |
 | compaction-keeps-lost-bins | compaction drops bins whose inputs a concurrent commit removed | 50 | compaction, gc |
 
-All MUTANT_TOTAL mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
+All 15 mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
 
 ## Weaknesses found in the tests themselves
 
@@ -93,6 +93,14 @@ All MUTANT_TOTAL mutants were caught by the full suite (run of 2026-12-18, setti
 - **Found by:** counting outcomes over 300 `run_mixed` seeds. 0 rollbacks were acknowledged and 1 was attempted.
 - **Cause:** the rollback writer looked at the table once, usually before two snapshots existed, and then gave up.
 - **Fix:** the rollback writer now refreshes (each refresh is a scheduler yield point) until history exists. After the fix, the same 300 seeds gave 99 acknowledged rollbacks and 183 refused by conflict, and appends that raced a rollback were refused as the matrix requires.
+
+## Found by hand
+
+### The demo writers broke after a column rename (milestone 7 code, found in milestone 8)
+
+- **Found by:** using the dashboard while preparing the README screenshot: after renaming `tip` to `tip_usd`, **Kill a writer mid-commit** returned `SchemaError: columns not in table schema: ['tip']`.
+- **Cause:** the API's data generators always emit the dataset's original column names, and the append was given them as is. The library was right to refuse.
+- **Fix:** `api/app.py` maps generated columns onto the current schema by column id (renamed columns keep receiving values, dropped ones are left out, added ones are null). `tests/test_api.py::test_generators_follow_schema_changes` fails without the fix.
 
 ## Found by the benchmarks
 
