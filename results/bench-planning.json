@@ -1,0 +1,202 @@
+{
+  "benchmark": "planning",
+  "generated_at": "2026-12-18T17:36:54+00:00",
+  "git_commit": "7c4c6ed",
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.12.16",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": null,
+  "dataset": null,
+  "rows_per_file": 10,
+  "files_per_commit": 1000,
+  "partitioning": "day(ts), 100 days",
+  "reps": 5,
+  "filters": {
+    "none": null,
+    "one_day": "ts >= '2026-02-10' and ts < '2026-02-11'"
+  },
+  "runs": [
+    {
+      "files": 1000,
+      "build_s": 0.2,
+      "storage": {
+        "data": {
+          "objects": 1000,
+          "bytes": 1423321
+        },
+        "metadata": {
+          "objects": 4,
+          "bytes": 395774
+        },
+        "log": {
+          "objects": 3,
+          "bytes": 266
+        },
+        "inflight": {
+          "objects": 0,
+          "bytes": 0
+        },
+        "metadata_share_of_data": 0.2782506546309652
+      },
+      "plans": {
+        "none_cold": {
+          "median_ms": 4.13,
+          "min_ms": 3.86,
+          "files_total": 1000,
+          "files_planned": 1000,
+          "manifests_total": 1,
+          "manifests_kept": 1
+        },
+        "none_warm": {
+          "median_ms": 0.27,
+          "min_ms": 0.26,
+          "files_total": 1000,
+          "files_planned": 1000,
+          "manifests_total": 1,
+          "manifests_kept": 1
+        },
+        "one_day_cold": {
+          "median_ms": 5.62,
+          "min_ms": 5.56,
+          "files_total": 1000,
+          "files_planned": 10,
+          "manifests_total": 1,
+          "manifests_kept": 1
+        },
+        "one_day_warm": {
+          "median_ms": 1.86,
+          "min_ms": 1.81,
+          "files_total": 1000,
+          "files_planned": 10,
+          "manifests_total": 1,
+          "manifests_kept": 1
+        }
+      }
+    },
+    {
+      "files": 10000,
+      "build_s": 1.9,
+      "storage": {
+        "data": {
+          "objects": 10000,
+          "bytes": 14235302
+        },
+        "metadata": {
+          "objects": 31,
+          "bytes": 4008444
+        },
+        "log": {
+          "objects": 12,
+          "bytes": 1449
+        },
+        "inflight": {
+          "objects": 0,
+          "bytes": 0
+        },
+        "metadata_share_of_data": 0.28168654237191454
+      },
+      "plans": {
+        "none_cold": {
+          "median_ms": 56.2,
+          "min_ms": 41.36,
+          "files_total": 10000,
+          "files_planned": 10000,
+          "manifests_total": 10,
+          "manifests_kept": 10
+        },
+        "none_warm": {
+          "median_ms": 2.98,
+          "min_ms": 2.68,
+          "files_total": 10000,
+          "files_planned": 10000,
+          "manifests_total": 10,
+          "manifests_kept": 10
+        },
+        "one_day_cold": {
+          "median_ms": 73.85,
+          "min_ms": 71.5,
+          "files_total": 10000,
+          "files_planned": 100,
+          "manifests_total": 10,
+          "manifests_kept": 10
+        },
+        "one_day_warm": {
+          "median_ms": 18.72,
+          "min_ms": 18.68,
+          "files_total": 10000,
+          "files_planned": 100,
+          "manifests_total": 10,
+          "manifests_kept": 10
+        }
+      }
+    },
+    {
+      "files": 100000,
+      "build_s": 21.4,
+      "storage": {
+        "data": {
+          "objects": 100000,
+          "bytes": 142360209
+        },
+        "metadata": {
+          "objects": 301,
+          "bytes": 43609849
+        },
+        "log": {
+          "objects": 102,
+          "bytes": 13423
+        },
+        "inflight": {
+          "objects": 0,
+          "bytes": 0
+        },
+        "metadata_share_of_data": 0.3064288280161207
+      },
+      "plans": {
+        "none_cold": {
+          "median_ms": 1032.79,
+          "min_ms": 885.41,
+          "files_total": 100000,
+          "files_planned": 100000,
+          "manifests_total": 100,
+          "manifests_kept": 100
+        },
+        "none_warm": {
+          "median_ms": 30.81,
+          "min_ms": 28.28,
+          "files_total": 100000,
+          "files_planned": 100000,
+          "manifests_total": 100,
+          "manifests_kept": 100
+        },
+        "one_day_cold": {
+          "median_ms": 1466.73,
+          "min_ms": 1249.45,
+          "files_total": 100000,
+          "files_planned": 1000,
+          "manifests_total": 100,
+          "manifests_kept": 100
+        },
+        "one_day_warm": {
+          "median_ms": 193.49,
+          "min_ms": 191.74,
+          "files_total": 100000,
+          "files_planned": 1000,
+          "manifests_total": 100,
+          "manifests_kept": 100
+        }
+      }
+    }
+  ]
+}

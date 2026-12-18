@@ -1,0 +1,129 @@
+{
+  "benchmark": "commits",
+  "generated_at": "2026-12-18T17:43:35+00:00",
+  "git_commit": "7c4c6ed",
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.12.16",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": null,
+  "dataset": "trips",
+  "rows_per_commit": 100,
+  "pause_ms": 0.0,
+  "fsync": true,
+  "store": "LocalStore",
+  "process_per_writer": true,
+  "runs": [
+    {
+      "writers": 1,
+      "seconds": 8.0,
+      "acked_commits": 1723,
+      "gave_up": 0,
+      "commits_per_s": 215.38,
+      "retried_share": 0.0,
+      "mean_attempts": 1,
+      "max_attempts": 1,
+      "acked_per_writer": [
+        1723
+      ],
+      "top_writer_share": 1.0,
+      "final_version": 1724
+    },
+    {
+      "writers": 2,
+      "seconds": 8.0,
+      "acked_commits": 1675,
+      "gave_up": 0,
+      "commits_per_s": 209.38,
+      "retried_share": 0.0006,
+      "mean_attempts": 1.016,
+      "max_attempts": 27,
+      "acked_per_writer": [
+        1,
+        1674
+      ],
+      "top_writer_share": 0.9994,
+      "final_version": 1676
+    },
+    {
+      "writers": 4,
+      "seconds": 8.0,
+      "acked_commits": 1588,
+      "gave_up": 0,
+      "commits_per_s": 198.5,
+      "retried_share": 0.0025,
+      "mean_attempts": 1.052,
+      "max_attempts": 29,
+      "acked_per_writer": [
+        1,
+        1,
+        2,
+        1584
+      ],
+      "top_writer_share": 0.9975,
+      "final_version": 1589
+    },
+    {
+      "writers": 8,
+      "seconds": 8.0,
+      "acked_commits": 1432,
+      "gave_up": 0,
+      "commits_per_s": 179.0,
+      "retried_share": 0.0056,
+      "mean_attempts": 1.133,
+      "max_attempts": 31,
+      "acked_per_writer": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        1424
+      ],
+      "top_writer_share": 0.9944,
+      "final_version": 1433
+    },
+    {
+      "writers": 16,
+      "seconds": 8.0,
+      "acked_commits": 1175,
+      "gave_up": 0,
+      "commits_per_s": 146.88,
+      "retried_share": 0.0128,
+      "mean_attempts": 1.296,
+      "max_attempts": 29,
+      "acked_per_writer": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        1159
+      ],
+      "top_writer_share": 0.9864,
+      "final_version": 1176
+    }
+  ]
+}

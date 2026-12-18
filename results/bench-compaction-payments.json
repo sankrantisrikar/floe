@@ -1,0 +1,77 @@
+{
+  "benchmark": "compaction-payments",
+  "generated_at": "2026-12-18T17:37:09+00:00",
+  "git_commit": "7c4c6ed",
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.12.16",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": 7,
+  "dataset": "payments",
+  "appends": 400,
+  "rows_per_append": 250,
+  "rows": 100000,
+  "sql": "SELECT currency, count(*) AS n, sum(amount) AS total FROM t GROUP BY currency ORDER BY currency",
+  "reps": 7,
+  "files_before": 3457,
+  "files_after": 280,
+  "query_ms_before": 542.3,
+  "query_ms_after": 52.9,
+  "speedup": 10.25,
+  "compaction_s": 0.76,
+  "compaction_detail": {
+    "bins": 280,
+    "input_files": 3457,
+    "output_files": 280,
+    "dropped_bins": 0,
+    "target_file_bytes": 67108864
+  },
+  "storage_before_compaction": {
+    "data": {
+      "objects": 3457,
+      "bytes": 13206936
+    },
+    "metadata": {
+      "objects": 1201,
+      "bytes": 65231950
+    },
+    "log": {
+      "objects": 402,
+      "bytes": 53923
+    },
+    "inflight": {
+      "objects": 0,
+      "bytes": 0
+    },
+    "metadata_share_of_data": 4.943301989197192
+  },
+  "storage_after_expire_and_gc": {
+    "data": {
+      "objects": 280,
+      "bytes": 2705509
+    },
+    "metadata": {
+      "objects": 22,
+      "bytes": 4000291
+    },
+    "log": {
+      "objects": 404,
+      "bytes": 54193
+    },
+    "inflight": {
+      "objects": 0,
+      "bytes": 0
+    },
+    "metadata_share_of_data": 1.4986030355101387
+  }
+}

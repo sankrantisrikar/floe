@@ -1,0 +1,197 @@
+{
+  "benchmark": "skipping-trips",
+  "generated_at": "2026-12-18T17:36:56+00:00",
+  "git_commit": "7c4c6ed",
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.12.16",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": 7,
+  "dataset": "trips",
+  "batches": 40,
+  "rows_per_batch": 5000,
+  "partition_spec": [
+    "day(pickup_ts)"
+  ],
+  "storage": {
+    "partitioned": {
+      "data": {
+        "objects": 86,
+        "bytes": 4653918
+      },
+      "metadata": {
+        "objects": 121,
+        "bytes": 699619
+      },
+      "log": {
+        "objects": 42,
+        "bytes": 5439
+      },
+      "inflight": {
+        "objects": 0,
+        "bytes": 0
+      },
+      "metadata_share_of_data": 0.15149772729128447
+    },
+    "unpartitioned": {
+      "data": {
+        "objects": 40,
+        "bytes": 4485534
+      },
+      "metadata": {
+        "objects": 121,
+        "bytes": 597805
+      },
+      "log": {
+        "objects": 42,
+        "bytes": 5439
+      },
+      "inflight": {
+        "objects": 0,
+        "bytes": 0
+      },
+      "metadata_share_of_data": 0.13448655165694876
+    }
+  },
+  "queries": [
+    {
+      "filter": "pickup_ts >= '2026-03-05' and pickup_ts < '2026-03-06'",
+      "partitioned": {
+        "files_total": 86,
+        "files_read": 2,
+        "skipped_share": 0.9767,
+        "skipped_by_stage": {
+          "manifest": 80,
+          "stats": 2,
+          "partition": 2
+        },
+        "bytes_total": 4653918,
+        "bytes_read": 100170,
+        "rows_matched": 4320
+      },
+      "unpartitioned": {
+        "files_total": 40,
+        "files_read": 2,
+        "skipped_share": 0.95,
+        "skipped_by_stage": {
+          "stats": 38
+        },
+        "bytes_total": 4485534,
+        "bytes_read": 227305,
+        "rows_matched": 4320
+      }
+    },
+    {
+      "filter": "trip_id >= 50000 and trip_id < 51000",
+      "partitioned": {
+        "files_total": 86,
+        "files_read": 1,
+        "skipped_share": 0.9884,
+        "skipped_by_stage": {
+          "stats": 85
+        },
+        "bytes_total": 4653918,
+        "bytes_read": 41377,
+        "rows_matched": 1000
+      },
+      "unpartitioned": {
+        "files_total": 40,
+        "files_read": 1,
+        "skipped_share": 0.975,
+        "skipped_by_stage": {
+          "stats": 39
+        },
+        "bytes_total": 4485534,
+        "bytes_read": 112325,
+        "rows_matched": 1000
+      }
+    },
+    {
+      "filter": "zone = 'Airport' and fare > 60",
+      "partitioned": {
+        "files_total": 86,
+        "files_read": 46,
+        "skipped_share": 0.4651,
+        "skipped_by_stage": {
+          "stats": 40
+        },
+        "bytes_total": 4653918,
+        "bytes_read": 2914401,
+        "rows_matched": 10
+      },
+      "unpartitioned": {
+        "files_total": 40,
+        "files_read": 35,
+        "skipped_share": 0.125,
+        "skipped_by_stage": {
+          "stats": 5
+        },
+        "bytes_total": 4485534,
+        "bytes_read": 3922165,
+        "rows_matched": 10
+      }
+    },
+    {
+      "filter": "distance_km > 40",
+      "partitioned": {
+        "files_total": 86,
+        "files_read": 13,
+        "skipped_share": 0.8488,
+        "skipped_by_stage": {
+          "stats": 73
+        },
+        "bytes_total": 4653918,
+        "bytes_read": 865699,
+        "rows_matched": 13
+      },
+      "unpartitioned": {
+        "files_total": 40,
+        "files_read": 12,
+        "skipped_share": 0.7,
+        "skipped_by_stage": {
+          "stats": 28
+        },
+        "bytes_total": 4485534,
+        "bytes_read": 1343537,
+        "rows_matched": 13
+      }
+    },
+    {
+      "filter": "tip is null and pickup_ts < '2026-03-03'",
+      "partitioned": {
+        "files_total": 86,
+        "files_read": 3,
+        "skipped_share": 0.9651,
+        "skipped_by_stage": {
+          "manifest": 80,
+          "stats": 2,
+          "partition": 1
+        },
+        "bytes_total": 4653918,
+        "bytes_read": 199804,
+        "rows_matched": 2591
+      },
+      "unpartitioned": {
+        "files_total": 40,
+        "files_read": 2,
+        "skipped_share": 0.95,
+        "skipped_by_stage": {
+          "stats": 38
+        },
+        "bytes_total": 4485534,
+        "bytes_read": 224934,
+        "rows_matched": 2591
+      }
+    }
+  ]
+}
