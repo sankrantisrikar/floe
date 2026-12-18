@@ -17,6 +17,7 @@ import pyarrow.compute as pc
 
 from floe import AmbiguousError, CommitConflict, CommitFenced, Crash, NothingToCommit, Table
 from floe.env import Env
+from floe.errors import TransientError
 from floe.io import read_data_file, write_data_files
 from floe.log import latest_version, load_version, read_pointer
 from floe.ops import RewriteFilesOp
@@ -130,7 +131,9 @@ def attempt(log: Log, kind: str, batch: int | None, fn) -> str:
     """Run one commit and classify the outcome from the writer's point of view.
 
     acked: the call returned, so the commit is durable.
-    failed: the call raised before claiming, so it must not be visible.
+    failed: the call raised before claiming, so it must not be visible. A
+        TransientError (the store's retries ran out) counts here: the commit
+        engine reports a claim that might have landed as AmbiguousError instead.
     unknown: the writer crashed, or the claim stayed ambiguous. It may be visible once, or not at all.
     """
     try:
@@ -141,7 +144,7 @@ def attempt(log: Log, kind: str, batch: int | None, fn) -> str:
     except AmbiguousError:
         log.record(kind, batch, UNKNOWN)
         return UNKNOWN
-    except (CommitConflict, CommitFenced):
+    except (CommitConflict, CommitFenced, TransientError):
         log.record(kind, batch, FAILED)
         return FAILED
     except NothingToCommit:

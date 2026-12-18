@@ -6,6 +6,7 @@ The full property suite for atomicity and concurrency lands in milestones 2 and 
 import pytest
 
 from floe import CommitConflict, CommitFenced, Crash, Fault, LogicalClock, SimStore, Table
+from floe.errors import AmbiguousError, TransientError
 
 from conftest import TRIPS_SCHEMA, ids, trips
 
@@ -169,3 +170,48 @@ def test_slow_commit_is_fenced():
     store.hook = None
     assert ids(Table.load(store).to_arrow()) == list(range(10))
     assert not [p for p in store.paths() if p.startswith("inflight/")]
+
+
+@pytest.mark.prop(1, 3)
+@pytest.mark.parametrize("landed", [True, False])
+def test_unresolvable_ambiguous_claim_is_reported_as_ambiguous(landed):
+    """If the store keeps failing while a claim is being resolved, the caller is
+    told the outcome is unknown, never that the commit failed (found as
+    seed 2001292 of the isolation workload; see docs/bugs-found.md)."""
+    store, t = make_table()
+    other = Table.load(store, seed=2, clock=store.clock)
+    claim_path = "log/v00000003.json"
+    plan = {"armed": True}
+
+    def hook(op, path):
+        if path != claim_path or (plan["armed"] and op != "put_if_absent"):
+            return None
+        if plan["armed"]:
+            plan["armed"] = False
+            if not landed:  # another writer takes v3 first, so ours cannot land
+                store.hook = None
+                other.append(trips(1000, 5))
+                store.hook = hook
+            return Fault.AMBIGUOUS
+        return Fault.TRANSIENT  # every retry and read-back of the claim fails
+
+    store.hook = hook
+    with pytest.raises(AmbiguousError):
+        t.append(trips(100, 5))
+    store.hook = None
+    rows = ids(Table.load(store).to_arrow())
+    assert rows == list(range(10)) + (list(range(100, 105)) if landed else list(range(1000, 1005)))
+
+
+@pytest.mark.prop(1, 3)
+def test_transient_failure_before_the_claim_means_not_committed():
+    store, t = make_table()
+
+    def hook(op, path):
+        return Fault.TRANSIENT if op == "put" and path.endswith(".manifest.json") else None
+
+    store.hook = hook
+    with pytest.raises(TransientError):
+        t.append(trips(100, 5))
+    store.hook = None
+    assert ids(Table.load(store).to_arrow()) == list(range(10))

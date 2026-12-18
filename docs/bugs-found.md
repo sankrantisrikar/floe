@@ -26,9 +26,16 @@ Every entry is a real failure produced by a test in this repository, with the se
 - **Fix:** `run_commit` treats `NotFound` while building on a base as a lost race when a newer version exists: it validates against the concurrent commits and rebases (a rollback whose target was expired then fails with `CommitConflict`). If no newer version exists, the error is raised, because then it would be real damage. `NotFound` while preparing (reading base data files) becomes `CommitConflict`, and so does a concurrent snapshot whose files are gone during validation.
 - **Why property 9 did not find it:** its workload had no rollbacks and its appends rarely kept a stale base across an expiry. The isolation workload did both.
 
+### 4. A claim that might have landed could be reported as not committed (milestone 2 code, found in milestone 8)
+
+- **Found by:** `make deep` (3,000 seeds per workload), `tests/test_isolation.py::test_readers_see_whole_snapshots`, seed 2001292 (`FLOE_SEEDS=3000 uv run pytest "tests/test_isolation.py::test_readers_see_whole_snapshots[1292]"`). It passed at 150 and 1,000 seeds.
+- **Symptom:** an appender raised `TransientError`: one store operation failed six times in a row (at the workload's 5% transient rate, about 1 in 64 million operations), so the retrying store gave up. The test treated any such error as unexpected.
+- **Cause, in two parts.** In this run the error hit a manifest write before the claim, so the commit had not happened and raising was right; the test simply had no outcome class for it (a test gap). Looking at where else the error could surface showed a real library gap: in `claim`, after an ambiguous `put_if_absent`, a `TransientError` during the retry or the read-back escaped as is. That tells the caller "did not happen" when the pointer may already be in place, so a caller that retries would commit the same rows twice.
+- **Fix:** `claim` raises `AmbiguousError` for any failure after an ambiguous result, so a `TransientError` from a commit now always means it did not land. New tests `test_unresolvable_ambiguous_claim_is_reported_as_ambiguous` (landed and not landed) and `test_transient_failure_before_the_claim_means_not_committed` fail without the fix. The workloads now classify `TransientError` as a failed commit, and the history check confirms such commits are not visible. A new mutant restores the old `claim` and is caught.
+
 ### Milestones 1 to 4
 
-The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
+The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it, and bug 4 sat in milestone 2 code until the 3,000-seed run. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
 
 ## Test sensitivity checks
 
@@ -40,6 +47,7 @@ The milestone 1 to 4 suites passed against the library on their first full runs 
 | rollback-conflicts-disabled | rollback conflicts with any concurrent commit | 7 | concurrency, conflicts, isolation |
 | no-validation-dead-removals-skipped | no conflict checks, and removing a dead file is silently skipped | 74 | compaction, concurrency, conflicts, gc, isolation |
 | ambiguous-claim-treated-as-lost | an ambiguous claim must be resolved by reading back | 110 | commit faults, compaction, concurrency, gc, isolation |
+| unresolved-claim-reported-as-not-committed | after an ambiguous claim, failure to resolve it is reported as ambiguous (bug 4) | MUTANT_NEW | MUTANT_NEW_FILES |
 | pointer-published-before-metadata | the version is claimed only after its metadata is written | 182 | atomicity, commit faults, compaction, concurrency, gc, isolation, model |
 | time-travel-off-by-one | the snapshot as of T includes a snapshot committed at T | 3 | model, table |
 | rollback-restores-wrong-snapshot | rollback restores exactly its target | 21 | concurrency, conflicts, isolation, model, schema |
@@ -51,7 +59,7 @@ The milestone 1 to 4 suites passed against the library on their first full runs 
 | commit-fence-disabled | a writer past its lease must not claim (ADR-006) | 17 | commit faults, gc |
 | compaction-keeps-lost-bins | compaction drops bins whose inputs a concurrent commit removed | 50 | compaction, gc |
 
-All 14 mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
+All MUTANT_TOTAL mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
 
 ## Weaknesses found in the tests themselves
 
@@ -85,3 +93,12 @@ All 14 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 - **Found by:** counting outcomes over 300 `run_mixed` seeds. 0 rollbacks were acknowledged and 1 was attempted.
 - **Cause:** the rollback writer looked at the table once, usually before two snapshots existed, and then gave up.
 - **Fix:** the rollback writer now refreshes (each refresh is a scheduler yield point) until history exists. After the fix, the same 300 seeds gave 99 acknowledged rollbacks and 183 refused by conflict, and appends that raced a rollback were refused as the matrix requires.
+
+## Found by the benchmarks
+
+### Writer starvation under sustained contention (not fixed)
+
+- **Found by:** `bench/commits.py` (`results/bench-commits.json`, `results/bench-commits-paced-20ms.json`). Not a safety bug: every acknowledged commit is present in every run, and the simulation tests never assumed fairness.
+- **Symptom:** with 2 to 16 writer processes committing back to back, one writer landed 98.6% to 99.9% of all commits; each of the others landed one or two in 8 seconds. With a 20 ms pause between commits, 2 writers split evenly, 4 to 16 did not (the busiest took about 40%), and at 16 writers 4 commits gave up after 50 attempts.
+- **Cause:** a writer that has just won already holds the newest metadata and builds its next commit on it at once. A writer that lost must re-read the latest version, load every version it missed to validate against, and back off, so by the time it claims, the winner has usually committed again. Lowering the backoff cap from 200 ms to 10 ms (tried, not kept) did not change the split and made some writers give up.
+- **Status:** reported under Known limits in the README. A fix needs more than optimistic retries, for example a commit queue, or a winner yielding after a commit.

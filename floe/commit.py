@@ -16,7 +16,7 @@ from typing import Any
 
 from . import values
 from .env import Env
-from .errors import AmbiguousError, CommitConflict, CommitFenced, NotFound
+from .errors import AmbiguousError, CommitConflict, CommitFenced, NotFound, TransientError
 from .log import load_latest, load_version, read_manifest, read_manifest_list
 from .metadata import (
     ADDED,
@@ -353,6 +353,10 @@ def claim(env: Env, pointer: VersionPointer) -> bool:
     After an ambiguous result we retry the same ``put_if_absent``. If our first
     attempt did land, the retry returns False and the read-back shows our
     commit id. If it did not land, the retry decides the race normally.
+
+    Errors mean exactly one thing to the caller: ``TransientError`` (retries
+    exhausted) only if no attempt can have landed, ``AmbiguousError`` if one
+    might have.
     """
     path = log_path(pointer.version)
     data = dumps(pointer.to_dict())
@@ -361,14 +365,23 @@ def claim(env: Env, pointer: VersionPointer) -> bool:
         try:
             if env.store.put_if_absent(path, data):
                 return True
+            if not ambiguous:
+                return False
+            owner = VersionPointer.from_dict(loads(env.store.get(path)))
+            return owner.commit_id == pointer.commit_id
         except AmbiguousError:
             ambiguous = True
             env.emit("commit.ambiguous", commit_id=pointer.commit_id, version=pointer.version)
             continue
-        if not ambiguous:
-            return False
-        owner = VersionPointer.from_dict(loads(env.store.get(path)))
-        return owner.commit_id == pointer.commit_id
+        except TransientError as e:
+            # Before any ambiguity a transient error means the claim did not
+            # happen, which callers may rely on. After one, our pointer may
+            # already be in place, so "did not happen" would be a lie.
+            if ambiguous:
+                raise AmbiguousError(
+                    f"could not resolve the claim of version {pointer.version}: {e}"
+                ) from e
+            raise
     raise AmbiguousError(f"could not resolve the claim of version {pointer.version}")
 
 

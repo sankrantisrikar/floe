@@ -68,6 +68,30 @@ def _ambiguous_claim_treated_as_lost():
     commit_mod.claim = claim
 
 
+def _unresolved_claim_reported_as_not_committed():
+    """While resolving an ambiguous claim, let a TransientError escape (it tells
+    the caller the commit did not happen, though it may have)."""
+
+    def claim(env, pointer):
+        path = commit_mod.log_path(pointer.version)
+        data = commit_mod.dumps(pointer.to_dict())
+        ambiguous = False
+        for _ in range(commit_mod.MAX_AMBIGUOUS_RETRIES):
+            try:
+                if env.store.put_if_absent(path, data):
+                    return True
+            except AmbiguousError:
+                ambiguous = True
+                continue
+            if not ambiguous:
+                return False
+            owner = commit_mod.VersionPointer.from_dict(commit_mod.loads(env.store.get(path)))
+            return owner.commit_id == pointer.commit_id
+        raise AmbiguousError("unresolved")
+
+    commit_mod.claim = claim
+
+
 def _pointer_published_before_metadata():
     """Claim the version first and write the metadata file afterwards."""
     real_materialize = commit_mod.materialize
@@ -216,6 +240,7 @@ MUTANTS = {
     "rollback-conflicts-disabled": _rollback_conflicts_disabled,
     "no-validation-dead-removals-skipped": _no_validation_and_dead_removals_skipped,
     "ambiguous-claim-treated-as-lost": _ambiguous_claim_treated_as_lost,
+    "unresolved-claim-reported-as-not-committed": _unresolved_claim_reported_as_not_committed,
     "pointer-published-before-metadata": _pointer_published_before_metadata,
     "time-travel-off-by-one": _time_travel_off_by_one,
     "rollback-restores-wrong-snapshot": _rollback_restores_wrong_snapshot,
