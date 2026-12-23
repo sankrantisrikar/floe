@@ -151,8 +151,8 @@ def mutants() -> None:
 
 
 def environment() -> None:
-    print("| File | Commit | Date | Python | pyarrow | DuckDB |")
-    print("|---|---|---|---|---|---|")
+    print("| File | Commit | Date | Python | pyarrow | DuckDB | Load at start |")
+    print("|---|---|---|---|---|---|---|")
     lines = set()
     for f in sorted(R.glob("bench-*.json")):
         d = json.loads(f.read_text())
@@ -161,7 +161,7 @@ def environment() -> None:
         dirty = " (dirty)" if d.get("git_dirty") else ""
         print(
             f"| `{f.name}` | {d['git_commit']}{dirty} | {d['generated_at'][:10]} "
-            f"| {v['python']} | {v['pyarrow']} | {v['duckdb']} |"
+            f"| {v['python']} | {v['pyarrow']} | {v['duckdb']} | {d.get('load_at_start', '-')} |"
         )
     print("\nMachine: " + "; ".join(sorted(lines)) + ".\n")
 

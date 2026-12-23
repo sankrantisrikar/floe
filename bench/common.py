@@ -18,6 +18,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
+# One-minute load average when the benchmark started, before its own work adds to it.
+LOAD_AT_START = round(os.getloadavg()[0], 1)
 
 
 def _run(*cmd: str) -> str:
@@ -86,6 +88,7 @@ def write(
         "benchmark": name,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": _run("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD") or None,
+        "load_at_start": LOAD_AT_START,
         "git_dirty": bool(
             _run("git", "-C", str(ROOT), "status", "--porcelain", "--", "floe", "bench")
         ),

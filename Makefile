@@ -59,5 +59,5 @@ bench:  ## all benchmarks; each writes results/bench-*.json with the hardware it
 	uv run python bench/commits.py --pause-ms 20
 	uv run python bench/planning.py
 	uv run python bench/baseline.py
-	for d in trips payments orders; do uv run python bench/skipping.py --dataset $$d; done
-	for d in trips payments orders; do uv run python bench/compaction.py --dataset $$d; done
+	set -e; for d in trips payments orders; do uv run python bench/skipping.py --dataset $$d; done
+	set -e; for d in trips payments orders; do uv run python bench/compaction.py --dataset $$d; done
