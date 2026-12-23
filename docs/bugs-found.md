@@ -118,6 +118,12 @@ All 15 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 - **Fix:** the API sends snapshot ids as strings. `test_snapshot_ids_survive_a_browser` converts every number in the responses to a double, as a browser does, and fails without the fix.
 - **Related:** the time-travel caption showed the snapshot's `sequence` as its version. They differ, because creating a table and changing its schema take a version but no snapshot. The caption now uses the version.
 
+### The event stream outlived the page (milestone 7 code, found December 23)
+
+- **Found by:** the script that records the demo video, which hung waiting for the server to stop.
+- **Cause:** the WebSocket handler noticed a closed page only when it next sent an event. With no commits happening it never did, so each page load left a task behind, and stopping `make demo` waited for ever once a page had been open.
+- **Fix:** the handler also waits on the socket and ends when the page closes or the server stops. `test_event_stream_ends_when_the_page_closes` times out without the fix.
+
 ### The demo writers broke after a column rename (milestone 7 code, found in milestone 8)
 
 - **Found by:** using the dashboard while preparing the README screenshot: after renaming `tip` to `tip_usd`, **Kill a writer mid-commit** returned `SchemaError: columns not in table schema: ['tip']`.

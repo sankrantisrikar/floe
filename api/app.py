@@ -337,15 +337,20 @@ def events(after: int = 0):
 async def ws(socket: WebSocket):
     await socket.accept()
     seq = max(0, BUS.last - 80)  # recent history first, so a fresh page is not empty
+    # The page never sends anything: a finished receive means it has gone, or the
+    # server is stopping. Without this an idle stream would outlive its page.
+    gone = asyncio.create_task(socket.receive())
     try:
-        while True:
+        while not gone.done():
             new = BUS.since(seq)
             if new:
                 seq = new[-1]["seq"]
                 await socket.send_json({"events": new})
-            await asyncio.sleep(0.1)
+            await asyncio.wait([gone], timeout=0.1)
     except WebSocketDisconnect:
-        return
+        pass
+    finally:
+        gone.cancel()
 
 
 # Demo drivers --------------------------------------------------------------------
@@ -510,7 +515,6 @@ def lab_race(name: str, body: RaceBody):
     """
     ds = dataset(name)
     base = table(name)
-    trace = Trace()
     barrier = threading.Barrier(2)
     target: dict[str, Any] | None = None
 
@@ -580,6 +584,7 @@ def lab_race(name: str, body: RaceBody):
             results[writer] = {"outcome": "refused", "reason": str(e)}
 
     rows_before = base.scan().count()
+    trace = Trace()
     threads = [
         threading.Thread(target=work, args=(w, i), name=w)
         for i, w in enumerate(("writer-a", "writer-b"))

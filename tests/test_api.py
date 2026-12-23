@@ -228,3 +228,23 @@ def test_generators_follow_schema_changes(client):
     assert t.scan().count() == before + 20 + 5 + 20 + 7
     areas = t.query("SELECT count(*) AS n FROM t WHERE area IS NULL").column("n")[0].as_py()
     assert areas == 0  # renamed column keeps receiving values
+
+
+def test_event_stream_ends_when_the_page_closes():
+    """The stream used to notice a closed page only on its next send. An idle
+    one never ended, and stopping the server waited for it for ever."""
+    import asyncio
+
+    from api.app import ws
+
+    class ClosedPage:
+        async def accept(self):
+            pass
+
+        async def receive(self):
+            return {"type": "websocket.disconnect", "code": 1001}
+
+        async def send_json(self, data):
+            pass
+
+    asyncio.run(asyncio.wait_for(ws(ClosedPage()), timeout=2))

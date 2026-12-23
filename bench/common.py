@@ -86,6 +86,9 @@ def write(
         "benchmark": name,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
         "git_commit": _run("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD") or None,
+        "git_dirty": bool(
+            _run("git", "-C", str(ROOT), "status", "--porcelain", "--", "floe", "bench")
+        ),
         "hardware": hardware(),
         "hardware_line": hardware_line(),
         "versions": versions(),
