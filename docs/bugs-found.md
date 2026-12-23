@@ -1,6 +1,6 @@
 # Bugs found by the tests
 
-Every entry is a real failure produced by a test in this repository, with the seed or test that reproduces it, the cause and the fix. Nothing here is invented. If a milestone's tests found no library bug, this file says so.
+Every entry is a real defect, with how it was found, the test (and seed, if any) that reproduces it, the cause and the fix. Most were found by the tests; those found by review or by hand say so. Nothing here is invented. If a milestone's tests found no library bug, this file says so.
 
 ## Library bugs
 
