@@ -1,0 +1,75 @@
+{
+  "benchmark": "baseline",
+  "generated_at": "2026-12-23T18:13:53+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 3.9,
+  "git_dirty": false,
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.13.5",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": 7,
+  "dataset": "trips",
+  "appends": 200,
+  "rows_per_append": 1000,
+  "reps": 15,
+  "fsync": true,
+  "duckdb_threads": 1,
+  "selective_filter": "trip_id >= 100000 and trip_id < 100500",
+  "selective_files_read_by_floe": 1,
+  "files": 200,
+  "comparisons": [
+    {
+      "name": "Append 1,000 rows",
+      "plain_ms": 0.59,
+      "floe_ms": 2.26,
+      "plain_quartiles_ms": [
+        0.58,
+        0.6
+      ],
+      "floe_quartiles_ms": [
+        2.08,
+        2.42
+      ],
+      "samples": 200
+    },
+    {
+      "name": "Aggregate all 200,000 rows",
+      "plain_ms": 18.4,
+      "floe_ms": 50.73,
+      "plain_quartiles_ms": [
+        18.24,
+        18.55
+      ],
+      "floe_quartiles_ms": [
+        50.5,
+        50.97
+      ],
+      "samples": 15
+    },
+    {
+      "name": "Read 500 rows by id range",
+      "plain_ms": 14.62,
+      "floe_ms": 21.44,
+      "plain_quartiles_ms": [
+        14.52,
+        14.79
+      ],
+      "floe_quartiles_ms": [
+        21.23,
+        21.61
+      ],
+      "samples": 15
+    }
+  ]
+}

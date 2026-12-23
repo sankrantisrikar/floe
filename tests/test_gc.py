@@ -15,7 +15,16 @@ import random
 
 import pytest
 
-from floe import CommitFenced, Crash, Fault, LogicalClock, SimStore, SnapshotNotFound, Table
+from floe import (
+    CommitConflict,
+    CommitFenced,
+    Crash,
+    Fault,
+    LogicalClock,
+    SimStore,
+    SnapshotNotFound,
+    Table,
+)
 from floe.env import Env
 from floe.gc import commit_id_of, reachable, remove_orphans
 from floe.log import load_latest
@@ -99,6 +108,28 @@ def test_expire_by_age():
     )
     assert len(t.snapshots()) == 2
     assert t.expire_snapshots(older_than_ms=cutoff, retain_last=1) is None
+
+
+def test_rollback_rebases_over_an_expiry_that_kept_its_target():
+    """Expiry changes no rows, so it does not invalidate a rollback whose target survives."""
+    store, t = new_table(n=4)
+    target = t.snapshots()[2]
+    done = []
+
+    def expire_first(op, path):
+        if op == "put_if_absent" and path.startswith("log/v") and not done:
+            done.append(1)
+            store.hook = None
+            Table.load(store, clock=store.clock, seed=5).expire_snapshots(retain_last=2)
+        return None
+
+    store.hook = expire_first
+    try:
+        r = t.rollback_to(target.snapshot_id)
+    finally:
+        store.hook = None
+    assert r.attempts == 2
+    assert Table.load(store).scan().count() == 30
 
 
 def test_rollback_to_expired_snapshot_conflicts():
@@ -227,6 +258,34 @@ def test_sweep_keeps_metadata_a_live_commit_needs():
         store.hook = None
     assert r.attempts == 2
     assert Table.load(store).scan().count() == 40 + 25 + 10
+
+
+def test_sweep_before_the_lease_is_visible_is_a_conflict_not_a_missing_file():
+    """The base is loaded before the lease is written. A sweep in that gap may
+    delete metadata of versions the writer later has to validate against. The
+    commit cannot be checked, so it must be refused as a conflict."""
+    store, t = new_table()
+    done = []
+
+    def others_then_sweep(op, path):
+        if op == "put" and path.startswith("inflight/") and not done:
+            done.append(1)
+            store.hook = None
+            other = Table.load(store, clock=store.clock, seed=5)
+            for i in range(3):
+                other.append(trips(2000 + i * 10, 5))
+            r = other.remove_orphans(min_age_ms=0, keep_metadata=1)
+            assert r.live_leases == 0 and r.deleted
+            store.hook = others_then_sweep
+        return None
+
+    store.hook = others_then_sweep
+    try:
+        with pytest.raises(CommitConflict):
+            t.append(trips(900, 10))
+    finally:
+        store.hook = None
+    assert Table.load(store).scan().count() == 40 + 15  # nothing of the refused append
 
 
 def test_metadata_older_than_keep_is_deleted():

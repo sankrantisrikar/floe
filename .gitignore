@@ -11,3 +11,6 @@ dist/
 .claude/
 .demo/
 *.tsbuildinfo
+dist-replay/
+test-results/
+playwright-report/

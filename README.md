@@ -1,158 +1,150 @@
 # Floe
 
-**Atomic tables on plain files.**
+**A folder of Parquet files that behaves like a database table: atomic commits, safe concurrent writers, time travel and schema changes, tested by breaking it on purpose.**
 
-Floe is a small table format written from first principles: a metadata layer that turns a folder of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution by column id, copy-on-write deletes and upserts, compaction and garbage collection. It borrows its ideas from the Apache Iceberg table spec and the Delta Lake paper (Armbrust et al., VLDB 2020). It is not compatible with either and does not try to be.
+Floe is a small transactional table format written from first principles in Python, with a storage explorer to watch it work.
 
-It is a learning and portfolio project, built to show the mechanisms end to end and to test the hard properties directly. It runs on one machine, against the local filesystem or an in-memory simulated store. It has not been run against a real object store.
+![Two writers update the same row at the same moment. One claims the next version, the other is refused, and the diff shows the one cell that changed.](docs/media/demo.gif)
 
-![The Floe dashboard: snapshot history as an ice core, file layout per partition, scan planning funnel, concurrency lab, schema history and safety properties](docs/screenshot.png)
+This is an excerpt from a recording of the real explorer. [Watch the full 77-second tour (MP4)](docs/media/demo.mp4), [click through a recorded run](https://sankrantisrikar.github.io/floe/) (a replay of saved answers, with nothing running behind it), or run the real thing with `make demo`.
 
-## Run it
+![The storage explorer: commit timeline on the left, and a claim map of six writers competing for versions, one winner per version](docs/media/explorer-light.png)
+
+## The problem
+
+Parquet files are immutable and have no idea they belong together. If two jobs write to the same folder, a reader can see half of one job's files. Deleting a row means replacing a file while someone may be reading it. Renaming a column breaks every older file. Table formats such as Apache Iceberg and Delta Lake solve this with a metadata layer over the files.
+
+Floe builds that layer from scratch, small enough to read in an afternoon, to show how each guarantee works and to test it directly. It borrows its ideas from the Iceberg spec and the Delta Lake paper. It is not compatible with either.
+
+## How it works
+
+```mermaid
+flowchart LR
+  W1[writer A] -->|"1. write new files"| D[("data/*.parquet")]
+  W2[writer B] -->|"1. write new files"| D
+  W1 -->|"2. claim v8"| L{{"log/v8.json<br/>put_if_absent"}}
+  W2 -->|"2. claim v8"| L
+  L -->|won| V["v8 is the table"]
+  L -->|lost| C{"does it conflict<br/>with v8?"}
+  C -->|"no: rebase"| N["claim v9"]
+  C -->|yes| X["refused:<br/>CommitConflict"]
+  V --> M["metadata"] --> S["snapshots"] --> MF["manifests:<br/>partitions, min/max"] --> D
+  R[reader] -->|"reads one version"| V
+```
+
+A commit writes its data and metadata first, where nobody can see them. Then it claims the next version number with a single `put_if_absent` on `log/v<N>.json`. Before that claim nothing has changed; after it, everything the version points to already exists. A crash at any point leaves the old version or the new one.
+
+A writer that loses the claim checks what it missed against a [conflict matrix](DESIGN.md#5-conflict-matrix). Two appends do not conflict, so the loser rebases and tries the next number. Two updates to the same row do, so the loser is refused. Readers load one version and see exactly that snapshot, whatever lands meanwhile.
+
+[DESIGN.md](DESIGN.md) has the full protocol, [docs/adr/](docs/adr/) the seven main decisions, and [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) a 15-minute tour with the questions a senior engineer would ask.
+
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/) and Node 20 or later. No accounts, keys or cloud services.
 
 ```
 make demo
 ```
 
-That installs the Python and web dependencies (needs [uv](https://docs.astral.sh/uv/) and Node 20 or later), builds the dashboard and serves it on http://127.0.0.1:8000. Press **Load demo data**, then **Play 90-second demo**. No accounts, keys or network services are involved.
+This builds the explorer and serves it on http://127.0.0.1:8000. Press **Start guided demo**. The data is synthetic and seeded; the writers, races and files under `.demo/` are real.
 
-Other targets: `make test` (full suite, writes `results/test-report.json`), `make deep` (long soak), `make mutants`, `make bench`, `make lint`.
+As a library:
 
 ```python
 from floe import LocalStore, Table
+from floe.rowdiff import row_diff
 
 t = Table.create(LocalStore("/tmp/rides"), schema, partition_by=[("pickup_ts", "day")])
 t.append(arrow_table)
-t.delete("fare < 0")
 t.upsert(changes, key="trip_id")
+t.delete("fare < 0")
 t.rename_column("fare", "fare_usd")
+
 t.scan(filter="pickup_ts >= '2026-03-05' and zone = 'Airport'").plan().summary()
-t.query("SELECT zone, avg(fare_usd) FROM t GROUP BY zone", snapshot_id=old_id)
+t.query("SELECT zone, avg(fare_usd) FROM t GROUP BY zone")
+t.query("SELECT count(*) FROM t", snapshot_id=older)      # time travel
+row_diff(t, older, newer, key=["trip_id"])                # rows and cells that changed
+
 t.compact(); t.expire_snapshots(retain_last=10); t.remove_orphans()
 ```
 
-## How it works, briefly
-
-A commit writes new data files, manifests and a metadata file, then claims the next version number with a single `put_if_absent` on `log/v<N>.json`. That claim is the commit point: before it nothing visible has changed, after it everything the version references already exists. A writer that loses the claim checks the commits it missed against a conflict matrix and, if they do not conflict, retries on top of them. Readers load one version and see exactly that snapshot. Garbage collection is made safe against slow writers with leases and a commit fence. Details are in [DESIGN.md](DESIGN.md) and the ADRs in [docs/adr/](docs/adr/); a 15-minute tour is in [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
-
-| Part | Where | Size |
-|---|---|---|
-| Library | `floe/` | 5,367 lines of Python |
-| Tests, oracle, simulation workloads | `tests/` | 4,418 lines |
-| API (read-only views and demo drivers, no table logic) | `api/app.py` | 584 lines |
-| Dashboard (React, Vite, TypeScript) | `web/src/` | 1,178 lines |
-
-## What was tested, and how
-
-Nine properties are checked against a separate, deliberately simple oracle (`tests/oracle.py`) using Hypothesis stateful tests, and against concurrent workloads run on a deterministic scheduler over a simulated store that injects crashes, transient errors, ambiguous results and delays. A failing concurrent run prints its seed and replays exactly.
-
-**Tests** (`results/test-report.json`, 2026-12-18T19:15:27+00:00, commit ac1c27c, Hypothesis profile `deep`, 3000 seeds per simulation workload): 15249 passed, 0 failed.
-
-| # | Property | Tests | Passed | Generated cases / checked states |
-|---|---|---|---|---|
-| 1 | Atomicity | 49 | 49 | 4,658 |
-| 2 | Isolation | 3004 | 3004 | 73,760 |
-| 3 | No lost updates | 6040 | 6040 | 0 |
-| 4 | Model equivalence | 3001 | 3001 | 37,053 |
-| 5 | Time travel | 3003 | 3003 | 3,484 |
-| 6 | Schema evolution | 16 | 16 | 796,019 |
-| 7 | Compaction safety | 6012 | 6012 | 30,460 |
-| 8 | Pruning soundness | 4 | 4 | 4,951 |
-| 9 | Garbage collection safety | 3011 | 3011 | 12,913 |
-
-A test can count toward several properties. In the seeded simulation tests each test is one seed (3,000 per workload in this run), so their last column counts only Hypothesis examples and is 0 for property 3, which is tested by simulation alone. Commits after ac1c27c change only the demo API, the dashboard and the docs; the API's tests (`tests/test_api.py`) run in the default `make test`.
-
-To check that the tests can fail, `tests/mutants.py` holds 15 deliberately broken versions of Floe, each removing one safety rule (for example, publishing the version pointer before its metadata, or letting orphan cleanup ignore in-flight commits). The suite catches all 15 (`results/mutation-check.txt`). The tests also found four real library bugs, three of them in concurrent or fault-injected runs; each is written up with its seed, cause and fix in [docs/bugs-found.md](docs/bugs-found.md).
-
-This is evidence, not proof. The properties hold for the operations, schedules and faults the tests generate; there is no formal verification.
-
 ## Results
 
-Every number below is copied from the file named with it, by `scripts/results_table.py`. All were measured on one machine:
+<!-- results:summary -->
+| What | Baseline | Floe |
+|---|---|---|
+| Append 1,000 rows | plain Parquet folder: 0.59 ms | 2.26 ms |
+| Aggregate all 200,000 rows | plain Parquet folder: 18.4 ms | 50.73 ms |
+| Read 500 rows by id range | plain Parquet folder: 14.62 ms | 21.44 ms |
+| Files skipped for `merchant_id = 42` | no partitioning: 0.0% | bucketed by merchant: 87.8% |
+| Query over 3,457 small files | before compaction: 574.52 ms | after, 280 files: 55.56 ms |
+| Commits per second, back to back | 1 writer: 198.12 | 16 writers: 117.88 |
+| Planning over 100,000 files, metadata not cached | - | 725.91 ms |
 
-Hardware: Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS
+Tests: 15,269 passed and 0 failed at commit 07c6a0d (`make deep`: Hypothesis profile `deep`, 3,000 seeds per simulation workload). The suite caught 15 of 15 versions of the library broken on purpose.
 
-**Commit throughput** (`results/bench-commits.json`, `results/bench-commits-paced-20ms.json`)
+Machine: Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS.
+<!-- /results -->
 
-| Writers | Back to back: commits/s | attempts per commit | busiest writer's share | 20 ms pause: commits/s | attempts per commit | busiest writer's share | gave up |
-|---|---|---|---|---|---|---|---|
-| 1 | 215.38 | 1 | 100.0% | 25.38 | 1 | 100.0% | 0 / 0 |
-| 2 | 209.38 | 1.016 | 99.9% | 56.0 | 1.1 | 50.4% | 0 / 0 |
-| 4 | 198.5 | 1.052 | 99.8% | 69.38 | 1.308 | 42.7% | 0 / 0 |
-| 8 | 179.0 | 1.133 | 99.4% | 74.5 | 1.629 | 39.8% | 0 / 0 |
-| 16 | 146.88 | 1.296 | 98.6% | 75.12 | 1.91 | 39.8% | 0 / 4 |
+The guarantees are not free: a plain folder was faster in all three measurements, and [docs/benchmarks.md](docs/benchmarks.md) explains where the time goes. That page has every table, the method, the environment and the limits of each measurement. All tables are generated from the files in `results/` by `make tables`, and CI fails if they drift.
 
-The back-to-back case is the worst case: each writer process commits in a tight loop. Throughput falls from 215 to 147 commits per second as writers go from 1 to 16, and the protocol is not fair: one writer lands about 99% of the commits while the others spend most of the run backing off and rebasing. A writer that has just won already holds the newest metadata, so it builds its next commit before a loser can re-read and validate what it missed. With a 20 ms pause between commits, two writers share the table evenly, but at 4 or more the split is still uneven, and at 16 writers 4 commits gave up after 50 attempts. No acknowledged commit was lost in any run (each run checks the final row count). Fixing fairness would need something beyond optimistic retries, such as a commit queue or leases on the version counter; it is not done.
+### What the tests check
 
-**Scan planning time** (`results/bench-planning.json`, median of 5 runs)
+Nine properties (atomicity, isolation, no lost updates, model equivalence, time travel, schema evolution, compaction safety, pruning soundness, garbage collection safety) are checked in two ways:
 
-| Data files | Manifests | No filter, cold | No filter, warm | One day of 100, cold | One day, warm | Files kept (one day) |
-|---|---|---|---|---|---|---|
-| 1,000 | 1 | 4.13 ms | 0.27 ms | 5.62 ms | 1.86 ms | 10 |
-| 10,000 | 10 | 56.2 ms | 2.98 ms | 73.85 ms | 18.72 ms | 100 |
-| 100,000 | 100 | 1032.79 ms | 30.81 ms | 1466.73 ms | 193.49 ms | 1,000 |
+- **Against an oracle.** Hypothesis drives Floe and a deliberately simple in-memory model with the same random operations and compares every snapshot.
+- **Under a simulated scheduler.** Concurrent writers run on an in-memory store that injects crashes, transient errors, ambiguous results and delays from a seed. A failure prints its seed and replays exactly.
 
-Planning reads only metadata. The tables have 10-row files written 1,000 per commit, partitioned by day over 100 days; each commit's manifest spans all 100 days, so for this layout manifest-level pruning keeps every manifest and the day filter is decided file by file, which makes it slower than no filter. Manifests are JSON (ADR-002), and the cold numbers are dominated by reading and parsing them.
+To show that the suite can fail, `make mutants` removes one safety rule at a time and requires the tests to notice. [docs/bugs-found.md](docs/bugs-found.md) lists the real bugs found so far, with causes and fixes, including one that had made time travel unusable in the dashboard. This is evidence, not proof: nothing here is formally verified.
 
-**Files skipped by the planner** (`results/bench-skipping-<dataset>.json`, 200,000 rows in 40 appends)
+## Design trade-offs
 
-| Dataset | Filter | Partitioned: files skipped | Unpartitioned: files skipped |
-|---|---|---|---|
-| trips | `pickup_ts >= '2026-03-05' and pickup_ts < '2026-03-06'` | 97.7% of 86 | 95.0% of 40 |
-| trips | `trip_id >= 50000 and trip_id < 51000` | 98.8% of 86 | 97.5% of 40 |
-| trips | `zone = 'Airport' and fare > 60` | 46.5% of 86 | 12.5% of 40 |
-| trips | `distance_km > 40` | 84.9% of 86 | 70.0% of 40 |
-| trips | `tip is null and pickup_ts < '2026-03-03'` | 96.5% of 86 | 95.0% of 40 |
-| payments | `ts >= '2026-03-03' and ts < '2026-03-04'` | 99.1% of 872 | 97.5% of 40 |
-| payments | `merchant_id = 42` | 87.8% of 872 | 0.0% of 40 |
-| payments | `payment_id >= 50000 and payment_id < 51000` | 99.1% of 872 | 97.5% of 40 |
-| payments | `amount > 2000` | 97.0% of 872 | 57.5% of 40 |
-| payments | `status = 'declined' and ts >= '2026-03-05'` | 10.8% of 872 | 5.0% of 40 |
-| orders | `order_ts >= '2026-06-01' and order_ts < '2026-07-01'` | 98.2% of 108 | 95.0% of 40 |
-| orders | `order_id >= 50000 and order_id < 51000` | 99.1% of 108 | 97.5% of 40 |
-| orders | `customer_id = 777` | 0.0% of 108 | 0.0% of 40 |
-| orders | `total > 600` | 1.8% of 108 | 0.0% of 40 |
-| orders | `status = 'returned' and order_ts < '2026-04-01'` | 99.1% of 108 | 97.5% of 40 |
-
-The generator emits rows in time order, so even unpartitioned files are clustered by time and id, and min/max statistics skip most files for those filters without any partitioning. Partitioning matters most for columns unrelated to arrival order: the merchant bucket takes `merchant_id = 42` from 0% to 87.8% of files skipped. Filters on uniformly spread columns (`customer_id = 777`) skip nothing in either layout. The partitioned tables also have more, smaller files, which is part of why they skip a larger share.
-
-**Compaction and metadata size** (`results/bench-compaction-<dataset>.json`, 100,000 rows in 400 appends)
-
-| Dataset | Files before / after | Query before | Query after | Speed-up | Metadata / data, before compaction | after expiry and GC |
-|---|---|---|---|---|---|---|
-| trips | 423 / 24 | 83.87 ms | 13.53 ms | 6.2x | 1525.0% | 158.9% |
-| payments | 3,457 / 280 | 542.3 ms | 52.9 ms | 10.25x | 494.3% | 149.9% |
-| orders | 434 / 35 | 81.19 ms | 15.64 ms | 5.19x | 1962.8% | 185.9% |
-
-The small-file tables are 400 appends of 250 rows. Compaction bin-packs them per partition and commits like any other writer; query results match before and after (floats up to summation order). Metadata is large relative to data here because the data is small (about 2.3 MB of Parquet for 100,000 rows) and every metadata file lists all retained snapshots, so each new metadata file is larger than the last until snapshots are expired. After expiry and orphan cleanup, most of what remains is the 20 most recent metadata files that GC keeps on purpose (`gc.metadata.keep`).
+| Choice | Gains | Costs |
+|---|---|---|
+| One version counter, claimed optimistically ([ADR-001](docs/adr/001-commit-point.md)) | One atomic operation carries every guarantee | Writers contend for one number; under constant load one can starve the others |
+| JSON manifests ([ADR-002](docs/adr/002-json-manifests.md)) | Readable with any tool | Slow to parse at 100,000 files; metadata outgrows small tables |
+| Column ids, not names ([ADR-003](docs/adr/003-column-ids.md)) | Renames and drops never touch data | Files need Floe's metadata to be read correctly |
+| Copy-on-write ([ADR-004](docs/adr/004-copy-on-write-first.md)) | Reads stay simple | Changing one row rewrites its whole file |
+| Leases protect files in flight ([ADR-006](docs/adr/006-leases-and-commit-fence.md)) | Cleanup can run beside writers | Relies on clocks that agree |
 
 ## Known limits
 
-- **Single machine only.** Storage is the local filesystem or the in-memory simulated store. No real object store (S3, GCS, Azure) has been tested. The design needs only conditional put and consistent listing, but latency, ambiguous results and clock skew on a real store are untested.
-- **Writer fairness.** Under sustained concurrent writes one writer can starve the others (see Results). Correctness holds; throughput and latency per writer do not.
-- **Planning at scale.** Manifests are JSON and are read in full; cold planning over 100,000 files takes about a second on the machine above. There is no manifest merging or binary manifest format.
-- **Metadata growth.** The metadata file grows with the number of retained snapshots; regular expiry is required.
-- **Copy-on-write only.** A delete or upsert rewrites every file that may contain a matching row. Merge-on-read delete files (a stretch goal) are not built.
-- **No partition evolution.** The partition spec is fixed at creation (a stretch goal, not built).
-- **Leases depend on clocks.** Orphan cleanup trusts lease expiry times written by other processes; on one machine they share a clock, across machines this would need a bound on skew.
-- **Lab numbers are not benchmarks.** The dashboard's concurrency lab uses threads in one process for illustration; the benchmark uses separate processes.
-- **Not production software.** No authentication, no multi-table transactions, no catalog. The API binds to 127.0.0.1 and is meant for the demo only.
+- **Single machine.** Storage is a local disk or the simulated store. No object store (S3, GCS, Azure) has been tested, and nothing here is a claim about distributed use.
+- **Writer fairness.** Committing back to back, one writer takes nearly every version. No acknowledged commit is lost, but others wait and may give up.
+- **Power loss on macOS.** `fsync` there does not make the drive empty its own cache. The crash tests kill the writer, not the power.
+- **Metadata growth.** Every metadata file lists all kept snapshots, and manifests are never merged. Regular expiry and compaction are required.
+- **Leftover temporary files.** A writer killed between writing a temporary file and renaming it leaves it behind for good. Readers never see it.
+- **Not built:** merge-on-read deletes, partition evolution, multi-table transactions, a catalog, authentication. The demo API binds to 127.0.0.1 and is only for the demo.
+
+## Running the tests
+
+| Command | What it runs |
+|---|---|
+| `make test` | The full Python suite, a few minutes |
+| `make deep` | The same with 3,000 seeds per simulation and 1,000 examples per property |
+| `make mutants` | The suite against each deliberately broken version |
+| `make e2e` | Browser tests of the explorer and of the static replay |
+| `make bench` | Every benchmark; writes `results/bench-*.json` |
+| `make lint` | Ruff check and format |
+
+`make record` re-creates everything recorded from real runs: the static replay of the explorer (labelled as a recording), and the video and screenshots on this page.
 
 ## Repository
 
 ```
-floe/        library: store/, commit.py, conflicts.py, metadata.py, schema.py, partition.py,
-             expr.py, plan.py, query.py, gc.py, ops/, sim/, inspect.py, datasets.py
-api/         FastAPI app: read-only views and demo drivers
-web/         React + Vite + TypeScript dashboard
-tests/       oracle, property tests, simulation workloads, mutants
-bench/       benchmarks; each writes results/bench-*.json with the hardware it ran on
-results/     machine-written results only
-docs/        adr/, bugs-found.md, WALKTHROUGH.md, RESUME.md
+floe/      the library: commit.py, conflicts.py, plan.py, gc.py, rowdiff.py, ops/, store/, sim/
+api/       FastAPI demo server: views and demo drivers, no table logic
+web/       the storage explorer (React, TypeScript), its browser tests and the recorded replay
+tests/     oracle, property tests, simulated concurrency, mutants
+bench/     benchmarks
+results/   machine-written results only
+docs/      design decisions, benchmarks, protocol review, bugs found, walkthrough
 ```
 
-## References
+## Licence and attribution
 
-1. Apache Iceberg Table Spec, version 2. https://iceberg.apache.org/spec/
-2. M. Armbrust et al. "Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores." PVLDB 13(12), 2020.
-3. J. Zhou et al. "FoundationDB: A Distributed Unbundled Transactional Key Value Store." SIGMOD 2021, for the deterministic simulation approach.
+MIT, see [LICENSE](LICENSE). All data is synthetic and generated by `floe/datasets.py`. The interface font is Schibsted Grotesk, under the SIL Open Font License ([copy](web/licenses/schibsted-grotesk-OFL.txt)).
+
+**AI assistance.** This project was built with substantial help from Claude Code, Anthropic's coding agent, which wrote much of the code, tests and documentation under Srikar Sankranti's direction. Results in this repository come from running the commands above, not from the model.
+
+References: [Apache Iceberg table spec](https://iceberg.apache.org/spec/); Armbrust et al., "Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores", PVLDB 13(12), 2020; Zhou et al., "FoundationDB: A Distributed Unbundled Transactional Key Value Store", SIGMOD 2021, for deterministic simulation testing.

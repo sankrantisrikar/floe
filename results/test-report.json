@@ -1,14 +1,14 @@
 {
-  "generated_at": "2026-12-18T19:15:27+00:00",
-  "git_commit": "ac1c27c",
+  "generated_at": "2026-12-23T17:56:27+00:00",
+  "git_commit": "07c6a0d",
   "git_dirty": false,
-  "python": "3.12.16",
+  "python": "3.13.5",
   "platform": "Darwin 27.0.0 arm64",
   "hypothesis_profile": "deep",
   "sim_seeds": 3000,
   "totals": {
-    "tests": 15249,
-    "passed": 15249,
+    "tests": 15269,
+    "passed": 15269,
     "failed": 0,
     "skipped": 0
   },
@@ -19,8 +19,8 @@
       "passed": 49,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 772.39,
-      "examples": 4658,
+      "duration_s": 784.69,
+      "examples": 4105,
       "failures": []
     },
     "2": {
@@ -29,8 +29,8 @@
       "passed": 3004,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 1088.84,
-      "examples": 73760,
+      "duration_s": 1388.37,
+      "examples": 70066,
       "failures": []
     },
     "3": {
@@ -39,7 +39,7 @@
       "passed": 6040,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 270.54,
+      "duration_s": 479.07,
       "examples": 0,
       "failures": []
     },
@@ -49,8 +49,8 @@
       "passed": 3001,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 898.24,
-      "examples": 37053,
+      "duration_s": 1015.75,
+      "examples": 37108,
       "failures": []
     },
     "5": {
@@ -59,8 +59,8 @@
       "passed": 3003,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 898.25,
-      "examples": 3484,
+      "duration_s": 1015.76,
+      "examples": 3564,
       "failures": []
     },
     "6": {
@@ -69,8 +69,8 @@
       "passed": 16,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 1046.22,
-      "examples": 796019,
+      "duration_s": 1034.07,
+      "examples": 798625,
       "failures": []
     },
     "7": {
@@ -79,7 +79,7 @@
       "passed": 6012,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 992.54,
+      "duration_s": 1146.48,
       "examples": 30460,
       "failures": []
     },
@@ -89,18 +89,18 @@
       "passed": 4,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 116.92,
-      "examples": 4951,
+      "duration_s": 98.8,
+      "examples": 4599,
       "failures": []
     },
     "9": {
       "name": "Garbage collection safety",
-      "tests": 3011,
-      "passed": 3011,
+      "tests": 3013,
+      "passed": 3013,
       "failed": 0,
       "skipped": 0,
-      "duration_s": 77.1,
-      "examples": 12913,
+      "duration_s": 122.84,
+      "examples": 12914,
       "failures": []
     }
   },

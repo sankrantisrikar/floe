@@ -1,6 +1,6 @@
 # Bugs found by the tests
 
-Every entry is a real failure produced by a test in this repository, with the seed or test that reproduces it, the cause and the fix. Nothing here is invented. If a milestone's tests found no library bug, this file says so.
+Every entry is a real defect, with how it was found, the test (and seed, if any) that reproduces it, the cause and the fix. Most were found by the tests; those found by review or by hand say so. Nothing here is invented. If a milestone's tests found no library bug, this file says so.
 
 ## Library bugs
 
@@ -33,6 +33,20 @@ Every entry is a real failure produced by a test in this repository, with the se
 - **Cause, in two parts.** In this run the error hit a manifest write before the claim, so the commit had not happened and raising was right; the test simply had no outcome class for it (a test gap). Looking at where else the error could surface showed a real library gap: in `claim`, after an ambiguous `put_if_absent`, a `TransientError` during the retry or the read-back escaped as is. That tells the caller "did not happen" when the pointer may already be in place, so a caller that retries would commit the same rows twice.
 - **Fix:** `claim` raises `AmbiguousError` for any failure after an ambiguous result, so a `TransientError` from a commit now always means it did not land. New tests `test_unresolvable_ambiguous_claim_is_reported_as_ambiguous` (landed and not landed) and `test_transient_failure_before_the_claim_means_not_committed` fail without the fix. The workloads now classify `TransientError` as a failed commit, and the history check confirms such commits are not visible. A new mutant restores the old `claim` and is caught.
 
+### 5. A commit could fail with `NotFound` instead of `CommitConflict` (found by review, December 23)
+
+- **Found by:** reading `run_commit` against DESIGN.md section 6.1, then reproducing it. Now `tests/test_gc.py::test_sweep_before_the_lease_is_visible_is_a_conflict_not_a_missing_file`.
+- **Symptom:** an append raised `NotFound: metadata/v00000003-...metadata.json`.
+- **Cause:** a writer loads its base version before it writes its lease. If other writers commit and an orphan sweep runs inside that gap, the sweep sees no lease and may delete the metadata of versions the writer still has to validate against. `_rebase` read them without handling the missing file. It takes a sweep with a very small `min_age_ms` and `keep_metadata`; the defaults (one hour, 20 versions) make it very unlikely. No data was lost and nothing was wrongly committed, but callers that retry on `CommitConflict` would not have retried.
+- **Why the random GC workload missed it:** it always sweeps with `keep_metadata=10**9`, so it never deletes committed metadata.
+- **Fix:** `_rebase` turns the missing metadata into `CommitConflict`: a commit that cannot be validated is refused.
+
+### 6. New partition directories were not synced to disk (found by review, December 23)
+
+- **Found by:** reading `LocalStore`. Now `tests/test_store.py::test_local_put_syncs_every_directory_it_creates`, which checks which directories are synced; no power cut was simulated.
+- **Cause:** `put` synced the directory holding the new file, but when it had just created that directory (the first file of a new partition) it did not sync the parent that lists it. After a power cut the version pointer could survive while the partition directory did not.
+- **Fix:** each directory `LocalStore` creates is followed by a sync of its parent. A limit remains on macOS, where `fsync` does not force the drive to empty its own cache; see Known limits in the README.
+
 ### Milestones 1 to 4
 
 The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it, and bug 4 sat in milestone 2 code until the 3,000-seed run. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
@@ -62,6 +76,12 @@ The milestone 1 to 4 suites passed against the library on their first full runs 
 All 15 mutants were caught by the full suite (run of 2026-12-18, settings as above). A mutant that no test catches would be listed here as a gap; there are none at present.
 
 ## Weaknesses found in the tests themselves
+
+### The mutation check could not tell a caught mutant from a broken suite (December 23)
+
+- **Found by:** reading the output of a rerun: `tests/test_api.py` failed under all 15 mutants, including ones that cannot affect it.
+- **Cause:** the rerun emptied `results/mutation-check.txt` before starting, and a new API test required that file to have content, so one test failed whatever the mutant. The script counted any failure as a catch. The other failing tests showed that the mutants were caught, but the script alone would have reported "caught" even if they had not been.
+- **Fix:** the script first runs the suite with no mutant and stops if anything fails, and it writes its output only at the end. The results in the repository come from a run with that control.
 
 ### History checker modelled rows as a set (milestone 5)
 
@@ -95,6 +115,27 @@ All 15 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 - **Fix:** the rollback writer now refreshes (each refresh is a scheduler yield point) until history exists. After the fix, the same 300 seeds gave 99 acknowledged rollbacks and 183 refused by conflict, and appends that raced a rollback were refused as the matrix requires.
 
 ## Found by hand
+
+### Time travel, diff and rollback never worked in the browser (milestone 7 code, found December 23)
+
+- **Found by:** reviewing the API before extending it. Reproduced by passing a real response through Node's `JSON.parse`: snapshot `485051007773969384` came back as `485051007773969400`, and the API answered 400 `SnapshotNotFound`.
+- **Cause:** snapshot ids are 62-bit integers and were sent as JSON numbers. JavaScript numbers are exact only up to 2^53, so nearly every id was rounded, and every request that named one failed: clicking a snapshot, comparing two, rolling back, and step 2 of the guided demo.
+- **Why the tests missed it:** `tests/test_api.py` parses JSON in Python, whose integers are exact. The library was never affected.
+- **Fix:** the API sends snapshot ids as strings. `test_snapshot_ids_survive_a_browser` converts every number in the responses to a double, as a browser does, and fails without the fix.
+- **Related:** the time-travel caption showed the snapshot's `sequence` as its version. They differ, because creating a table and changing its schema take a version but no snapshot. The caption now uses the version.
+
+### The event stream outlived the page (milestone 7 code, found December 23)
+
+- **Found by:** the script that records the demo video, which hung waiting for the server to stop.
+- **Cause:** the WebSocket handler noticed a closed page only when it next sent an event. With no commits happening it never did, so each page load left a task behind, and stopping `make demo` waited for ever once a page had been open.
+- **Fix:** the handler also waits on the socket and ends when the page closes or the server stops. `test_event_stream_ends_when_the_page_closes` times out without the fix.
+
+### A load that failed during a reset left its error on screen (found December 23)
+
+- **Found by:** a browser test of the guided demo that had passed before and began to fail on every run, after changes to styling and labels only.
+- **Cause:** the page reads the table when it opens, and the demo starts by deleting and rebuilding that table. A read that landed in between failed with the path of a metadata file. The page kept load errors in the same place as the errors of buttons, which only the next button press cleared, so the message stayed although the next load had worked.
+- **Fix:** load errors are kept apart and cleared by the next load that succeeds. The test forces the failure instead of waiting for it.
+- **Test:** `web/e2e/live.spec.ts`, "a load that fails during a reset leaves no error behind".
 
 ### The demo writers broke after a column rename (milestone 7 code, found in milestone 8)
 

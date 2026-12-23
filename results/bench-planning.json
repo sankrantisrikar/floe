@@ -1,7 +1,9 @@
 {
   "benchmark": "planning",
-  "generated_at": "2026-12-18T17:36:54+00:00",
-  "git_commit": "7c4c6ed",
+  "generated_at": "2026-12-23T18:13:49+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 4.9,
+  "git_dirty": false,
   "hardware": {
     "os": "macOS 27.0.1",
     "machine": "arm64",
@@ -12,7 +14,7 @@
   },
   "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
   "versions": {
-    "python": "3.12.16",
+    "python": "3.13.5",
     "pyarrow": "26.0.1",
     "duckdb": "2.0.1"
   },
@@ -51,32 +53,32 @@
       },
       "plans": {
         "none_cold": {
-          "median_ms": 4.13,
-          "min_ms": 3.86,
+          "median_ms": 4.04,
+          "min_ms": 3.96,
           "files_total": 1000,
           "files_planned": 1000,
           "manifests_total": 1,
           "manifests_kept": 1
         },
         "none_warm": {
-          "median_ms": 0.27,
-          "min_ms": 0.26,
+          "median_ms": 0.32,
+          "min_ms": 0.31,
           "files_total": 1000,
           "files_planned": 1000,
           "manifests_total": 1,
           "manifests_kept": 1
         },
         "one_day_cold": {
-          "median_ms": 5.62,
-          "min_ms": 5.56,
+          "median_ms": 5.6,
+          "min_ms": 5.54,
           "files_total": 1000,
           "files_planned": 10,
           "manifests_total": 1,
           "manifests_kept": 1
         },
         "one_day_warm": {
-          "median_ms": 1.86,
-          "min_ms": 1.81,
+          "median_ms": 1.93,
+          "min_ms": 1.92,
           "files_total": 1000,
           "files_planned": 10,
           "manifests_total": 1,
@@ -86,7 +88,7 @@
     },
     {
       "files": 10000,
-      "build_s": 1.9,
+      "build_s": 2.0,
       "storage": {
         "data": {
           "objects": 10000,
@@ -108,32 +110,32 @@
       },
       "plans": {
         "none_cold": {
-          "median_ms": 56.2,
-          "min_ms": 41.36,
+          "median_ms": 43.29,
+          "min_ms": 42.66,
           "files_total": 10000,
           "files_planned": 10000,
           "manifests_total": 10,
           "manifests_kept": 10
         },
         "none_warm": {
-          "median_ms": 2.98,
-          "min_ms": 2.68,
+          "median_ms": 3.21,
+          "min_ms": 2.98,
           "files_total": 10000,
           "files_planned": 10000,
           "manifests_total": 10,
           "manifests_kept": 10
         },
         "one_day_cold": {
-          "median_ms": 73.85,
-          "min_ms": 71.5,
+          "median_ms": 61.8,
+          "min_ms": 58.05,
           "files_total": 10000,
           "files_planned": 100,
           "manifests_total": 10,
           "manifests_kept": 10
         },
         "one_day_warm": {
-          "median_ms": 18.72,
-          "min_ms": 18.68,
+          "median_ms": 19.79,
+          "min_ms": 19.69,
           "files_total": 10000,
           "files_planned": 100,
           "manifests_total": 10,
@@ -143,7 +145,7 @@
     },
     {
       "files": 100000,
-      "build_s": 21.4,
+      "build_s": 21.9,
       "storage": {
         "data": {
           "objects": 100000,
@@ -165,32 +167,32 @@
       },
       "plans": {
         "none_cold": {
-          "median_ms": 1032.79,
-          "min_ms": 885.41,
+          "median_ms": 725.91,
+          "min_ms": 578.62,
           "files_total": 100000,
           "files_planned": 100000,
           "manifests_total": 100,
           "manifests_kept": 100
         },
         "none_warm": {
-          "median_ms": 30.81,
-          "min_ms": 28.28,
+          "median_ms": 32.5,
+          "min_ms": 30.77,
           "files_total": 100000,
           "files_planned": 100000,
           "manifests_total": 100,
           "manifests_kept": 100
         },
         "one_day_cold": {
-          "median_ms": 1466.73,
-          "min_ms": 1249.45,
+          "median_ms": 916.83,
+          "min_ms": 779.13,
           "files_total": 100000,
           "files_planned": 1000,
           "manifests_total": 100,
           "manifests_kept": 100
         },
         "one_day_warm": {
-          "median_ms": 193.49,
-          "min_ms": 191.74,
+          "median_ms": 207.63,
+          "min_ms": 202.99,
           "files_total": 100000,
           "files_planned": 1000,
           "manifests_total": 100,

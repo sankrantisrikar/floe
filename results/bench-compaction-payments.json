@@ -1,7 +1,9 @@
 {
   "benchmark": "compaction-payments",
-  "generated_at": "2026-12-18T17:37:09+00:00",
-  "git_commit": "7c4c6ed",
+  "generated_at": "2026-12-23T18:14:08+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 3.5,
+  "git_dirty": false,
   "hardware": {
     "os": "macOS 27.0.1",
     "machine": "arm64",
@@ -12,7 +14,7 @@
   },
   "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
   "versions": {
-    "python": "3.12.16",
+    "python": "3.13.5",
     "pyarrow": "26.0.1",
     "duckdb": "2.0.1"
   },
@@ -25,10 +27,10 @@
   "reps": 7,
   "files_before": 3457,
   "files_after": 280,
-  "query_ms_before": 542.3,
-  "query_ms_after": 52.9,
-  "speedup": 10.25,
-  "compaction_s": 0.76,
+  "query_ms_before": 574.52,
+  "query_ms_after": 55.56,
+  "speedup": 10.34,
+  "compaction_s": 0.8,
   "compaction_detail": {
     "bins": 280,
     "input_files": 3457,

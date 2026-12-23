@@ -1,4 +1,4 @@
-.PHONY: install test test-ci deep lint fmt sim mutants web api demo bench
+.PHONY: record tables install test test-ci deep lint fmt sim mutants web api demo bench replay e2e media
 
 install:
 	uv sync --all-groups
@@ -35,12 +35,30 @@ api:  ## API only, with auto-reload (pair with `cd web && npm run dev` on :5173)
 demo:  ## one command: install, build the dashboard, serve everything on http://127.0.0.1:8000
 	uv sync --all-groups
 	cd web && npm ci && npm run build
-	@echo "Floe dashboard: http://127.0.0.1:8000"
+	@echo "Storage explorer: http://127.0.0.1:8000"
 	uv run --group api uvicorn api.app:app --host 127.0.0.1 --port 8000
+
+tables:  ## rewrite the results tables in README.md and docs/benchmarks.md from results/
+	uv run python scripts/results_table.py
+
+record: replay media  ## re-create the replay, video, GIF and screenshots from real runs
+
+replay:  ## record a real demo run and build the static site that plays it back (web/dist-replay)
+	uv run --group api python scripts/record_replay.py
+	cd web && npm ci && npx vite build --mode replay
+
+e2e:  ## browser tests: the explorer against the real API, and the static replay
+	cd web && npm ci && npx playwright install chromium && npm run build && npx vite build --mode replay && npx playwright test
+
+media:  ## record docs/media: the guided demo as a video, a short GIF and screenshots
+	cd web && npm ci && npx playwright install chromium ffmpeg && npm run build
+	uv run --group api --with imageio-ffmpeg python scripts/record_media.py
 
 bench:  ## all benchmarks; each writes results/bench-*.json with the hardware it ran on
 	uv run python bench/commits.py
 	uv run python bench/commits.py --pause-ms 20
 	uv run python bench/planning.py
-	for d in trips payments orders; do uv run python bench/skipping.py --dataset $$d; done
-	for d in trips payments orders; do uv run python bench/compaction.py --dataset $$d; done
+	uv run python bench/baseline.py
+	uv run python bench/breakdown.py
+	set -e; for d in trips payments orders; do uv run python bench/skipping.py --dataset $$d; done
+	set -e; for d in trips payments orders; do uv run python bench/compaction.py --dataset $$d; done

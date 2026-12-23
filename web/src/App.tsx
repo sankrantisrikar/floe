@@ -1,81 +1,105 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, FloeEvent, HistoryEntry, Json, Snapshot, fmtBytes, fmtInt, get, post, subscribe } from "./api";
-import IceCore from "./components/IceCore";
-import FileLayout from "./components/FileLayout";
-import ScanFunnel from "./components/ScanFunnel";
-import ConcurrencyLab from "./components/ConcurrencyLab";
-import SchemaHistory from "./components/SchemaHistory";
-import SafetyPanel from "./components/SafetyPanel";
-import DemoMode, { DemoApi } from "./components/DemoMode";
+import { KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, FloeEvent, HistoryEntry, Json, REPLAY, Snapshot, fmtBytes, fmtInt, get, post, recordedPost, replay, subscribe } from "./api";
+import Timeline from "./components/Timeline";
+import TablePanel from "./components/TablePanel";
+import DiffPanel from "./components/DiffPanel";
+import WritersPanel, { Lab } from "./components/WritersPanel";
+import ScanPanel from "./components/ScanPanel";
+import SchemaPanel from "./components/SchemaPanel";
+import EvidencePanel from "./components/EvidencePanel";
+import Demo from "./components/Demo";
+import { Loading } from "./components/bits";
+
+const TABS = {
+  table: "Rows and files",
+  changes: "Changes",
+  writers: "Writers",
+  scan: "Scan plan",
+  schema: "Schema",
+  evidence: "Evidence",
+} as const;
+export type Tab = keyof typeof TABS;
 
 type Theme = "dark" | "light";
+type TableState = { summary: Json; snaps: Snapshot[]; history: HistoryEntry[] };
 
-export type Selection = { travel: number | null; diffFrom: number | null; diffTo: number | null };
+const params = new URLSearchParams(location.search);
+const saved = (k: string) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const save = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    // Private browsing: the choice just does not persist.
+  }
+};
+const systemTheme = (): Theme => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 
 export default function App() {
-  const params = new URLSearchParams(location.search);
-  const [theme, setTheme] = useState<Theme>(
-    () => (params.get("theme") as Theme) || (localStorage.getItem("floe-theme") as Theme) || "dark",
-  );
+  const [theme, setTheme] = useState<Theme>(() => ((params.get("theme") || saved("floe-theme")) as Theme) || systemTheme());
   const [datasets, setDatasets] = useState<Json[]>([]);
-  const [ds, setDs] = useState<string>(
-    () => params.get("dataset") || localStorage.getItem("floe-dataset") || "trips",
-  );
-  const [summary, setSummary] = useState<Json | null>(null);
-  const [snaps, setSnaps] = useState<Snapshot[]>([]);
-  const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [sel, setSel] = useState<Selection>({ travel: null, diffFrom: null, diffTo: null });
-  const [tick, setTick] = useState(0);
-  const [events, setEvents] = useState<FloeEvent[]>([]);
+  const [ds, setDs] = useState<string>(() => params.get("dataset") || (REPLAY ? "trips" : saved("floe-dataset")) || "trips");
+  const [table, setTable] = useState<TableState | null>(null);
   const [missing, setMissing] = useState(false);
+  const [viewed, setViewed] = useState<string | null>(null);
+  const [from, setFrom] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>(() => (params.get("tab")! in TABS ? (params.get("tab") as Tab) : "table"));
+  const [filter, setFilter] = useState(params.get("filter") || "");
+  const [lab, setLab] = useState<Lab>(() => {
+    const data = recordedPost("/lab/race");
+    return data && { kind: "race", data };
+  });
+  const [events, setEvents] = useState<FloeEvent[]>([]);
+  const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from action errors: a load can fail while a reset replaces the table,
+  // and the next load that works must clear it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [demoOn, setDemoOn] = useState(params.get("demo") === "1");
-  const [filter, setFilter] = useState(params.get("filter") || "");
-  const refreshTimer = useRef<number | null>(null);
+  const timer = useRef<number | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("floe-theme", theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem("floe-dataset", ds);
-    setSel({ travel: null, diffFrom: null, diffTo: null });
-  }, [ds]);
-
-  useEffect(() => {
-    get("/api/datasets").then(setDatasets).catch((e) => setError(String(e.message || e)));
-  }, [tick]);
-
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+    get("/api/datasets").then(setDatasets).catch((e) => setError(e.message));
+  }, []);
 
   useEffect(() => {
     let live = true;
     Promise.all([get(`/api/${ds}/summary`), get(`/api/${ds}/snapshots`)])
-      .then(([s, h]) => {
+      .then(([summary, h]) => {
         if (!live) return;
-        setSummary(s);
-        setSnaps(h.snapshots);
-        setHistory(h.history);
+        setTable({ summary, snaps: h.snapshots, history: h.history });
         setMissing(false);
-        setError(null);
+        setLoadError(null);
+        // The opened snapshot may just have been expired, or the table reset.
+        setViewed((v) => (v && h.snapshots.some((s: Snapshot) => s.snapshot_id === v) ? v : null));
       })
       .catch((e) => {
         if (!live) return;
-        if (e instanceof ApiError && e.status === 404) {
-          setMissing(true);
-          setSummary(null);
-          setSnaps([]);
-          setHistory([]);
-        } else setError(String(e.message || e));
+        setTable(null);
+        const gone = e instanceof ApiError && e.status === 404;
+        setMissing(gone);
+        setLoadError(gone ? null : `Could not open the table. ${e.message}`);
       });
     return () => {
       live = false;
     };
   }, [ds, tick]);
 
-  // Live events: keep the latest 300, and refresh views shortly after commits land.
+  const shownError = error ?? (busy ? null : loadError);
+
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+
+  // Live events: keep the latest 300, and reload shortly after commits land.
   useEffect(
     () =>
       subscribe((evs) => {
@@ -84,8 +108,8 @@ export default function App() {
           return [...old, ...evs.filter((e) => e.seq > last)].slice(-300);
         });
         if (evs.some((e) => e.kind === "commit.success" || e.kind.startsWith("gc."))) {
-          if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
-          refreshTimer.current = window.setTimeout(refresh, 250);
+          if (timer.current) window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(refresh, 250);
         }
       }),
     [refresh],
@@ -97,145 +121,208 @@ export default function App() {
       setError(null);
       try {
         const out = await fn();
-        refresh();
+        // Every action commits something, so show the table as it is now.
+        setViewed(null);
+        setFrom(null);
         return out;
       } catch (e: Json) {
-        setError(`${label}: ${e.message || e}`);
+        setError(`${label} failed. ${e.message || e}`);
         throw e;
       } finally {
         setBusy(null);
+        refresh();
       }
     },
     [refresh],
   );
 
-  const reset = () => run("Load demo data", () => post(`/api/demo/reset?dataset=${ds}`));
+  const chooseDataset = (name: string) => {
+    save("floe-dataset", name);
+    setDs(name);
+    setTable(null);
+    setMissing(false);
+    setLoadError(null);
+    setViewed(null);
+    setFrom(null);
+    setFilter("");
+    setLab(null);
+    setError(null);
+  };
+  const createTable = () => {
+    setLab(null);
+    setViewed(null);
+    run("Creating the table", () => post(`/api/demo/reset?dataset=${ds}`, { batches: 4, rows: 500 })).catch(() => {});
+  };
+  const view = (id: string | null) => {
+    setViewed(id);
+    setFrom(null);
+  };
+  const show = useCallback((v: { tab: Tab; viewed?: string | null; from?: string | null }) => {
+    setTab(v.tab);
+    setViewed(v.viewed ?? null);
+    setFrom(v.from ?? null);
+  }, []);
 
-  const current = useMemo(() => snaps.find((s) => s.current) || null, [snaps]);
-  const meta = datasets.find((d) => d.name === ds);
+  const info = datasets.find((d) => d.name === ds);
+  const current = table?.snaps.find((s) => s.current) ?? null;
+  const past = viewed ? table?.snaps.find((s) => s.snapshot_id === viewed && !s.current) : undefined;
+  const pastVersion = past && table?.history.find((h) => h.snapshot_id === past.snapshot_id)?.version;
 
-  const demoApi: DemoApi = {
-    ds,
-    snaps: () => snaps,
-    run,
-    setSel,
-    setFilter,
-    refresh,
+  const onTabKey = (e: KeyboardEvent) => {
+    const keys = Object.keys(TABS) as Tab[];
+    const move = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!move) return;
+    e.preventDefault();
+    const next = keys[(keys.indexOf(tab) + move + keys.length) % keys.length];
+    setTab(next);
+    document.getElementById(`tab-${next}`)?.focus();
   };
 
   return (
-    <div className="app">
+    <div className={demoOn ? "app with-demo" : "app"}>
       <header className="masthead">
-        <div className="brand">
-          <span className="wordmark" aria-label="Floe">
-            floe
-          </span>
-          <span className="tagline">Atomic tables on plain files</span>
-        </div>
-        <nav className="dataset-switch" aria-label="Dataset">
-          {datasets.map((d) => (
-            <button
-              key={d.name}
-              className={d.name === ds ? "seg on" : "seg"}
-              aria-pressed={d.name === ds}
-              onClick={() => {
-                setDs(d.name);
-                setFilter("");
-              }}
-            >
-              {d.title}
-            </button>
-          ))}
-        </nav>
-        <div className="masthead-actions">
-          <button className="btn primary" onClick={() => setDemoOn(true)} disabled={demoOn}>
-            Play 90-second demo
-          </button>
-          <button
-            className="btn ghost"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          >
-            {theme === "dark" ? "Light" : "Dark"}
-          </button>
-        </div>
+        <h1>
+          Floe <span>storage explorer</span>
+        </h1>
+        {datasets.length > 1 && (
+          <label className="picker">
+            <span className="sr-only">Dataset</span>
+            <select value={ds} disabled={demoOn || !!busy} onChange={(e) => chooseDataset(e.target.value)}>
+              {datasets.map((d) => (
+                <option key={d.name} value={d.name}>
+                  {d.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button
+          className="btn"
+          onClick={() => {
+            const next = theme === "dark" ? "light" : "dark";
+            save("floe-theme", next);
+            setTheme(next);
+          }}
+        >
+          {theme === "dark" ? "Light" : "Dark"} theme
+        </button>
+        <button className="btn primary" onClick={() => setDemoOn(true)} disabled={demoOn}>
+          Start guided demo
+        </button>
       </header>
 
-      <section className="statline" aria-live="polite">
-        {summary ? (
-          <>
-            <Stat label="version" value={fmtInt(summary.version)} />
-            <Stat label="snapshots" value={fmtInt(summary.snapshots)} />
-            <Stat label="rows" value={fmtInt(summary.rows)} />
-            <Stat label="data files" value={fmtInt(summary.files)} />
-            <Stat label="data" value={fmtBytes(summary.storage.data.bytes)} />
-            <Stat
-              label="metadata"
-              value={`${fmtBytes(summary.storage.metadata.bytes + summary.storage.log.bytes)} (${(
-                (summary.storage.metadata_share_of_data || 0) * 100
-              ).toFixed(1)}% of data)`}
-            />
-            <Stat label="partitioned by" value={summary.partition_spec.join(", ") || "nothing"} />
-            <button className="btn ghost small" onClick={reset} disabled={!!busy}>
-              Reset table
-            </button>
-          </>
-        ) : missing ? (
-          <div className="empty-hero">
-            <p>
-              No <strong>{meta?.title?.toLowerCase() || ds}</strong> table on disk yet. Loading creates it under{" "}
-              <code>.demo/{ds}</code> with eight seeded appends.
-            </p>
-            <button className="btn primary" onClick={reset} disabled={!!busy}>
-              Load demo data
-            </button>
-          </div>
-        ) : (
-          <span className="muted">Connecting to the API…</span>
-        )}
-        {busy && <span className="busy">{busy}…</span>}
-      </section>
-      {error && (
+      {REPLAY && replay && (
+        <p className="replay-note">
+          <strong>Recorded run.</strong> These are real API responses captured on {new Date(replay.recorded_at).toLocaleDateString("en-US", { dateStyle: "long" })} at commit{" "}
+          {replay.git_commit}, on synthetic data. Nothing is executing. To race writers yourself, clone the repository and run <code>make demo</code>.
+        </p>
+      )}
+
+      {shownError && (
         <div className="error" role="alert">
-          {error}
+          <span>{shownError}</span>
+          {error ? (
+            <button className="link" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          ) : (
+            <button className="link" onClick={refresh}>
+              Try again
+            </button>
+          )}
         </div>
       )}
 
-      {summary && (
-        <main className="grid">
-          <IceCore ds={ds} snaps={snaps} history={history} sel={sel} setSel={setSel} run={run} />
-          <div className="main-col">
-            <FileLayout ds={ds} snapshotId={sel.travel} current={current} tick={tick} />
-            <ScanFunnel
-              ds={ds}
-              snapshotId={sel.travel}
-              examples={meta?.example_filters || []}
-              filter={filter}
-              setFilter={setFilter}
-              tick={tick}
-              run={run}
-            />
-            <div className="pair">
-              <ConcurrencyLab ds={ds} events={events} run={run} />
-              <SchemaHistory ds={ds} tick={tick} run={run} />
+      {!table && !missing && !shownError && <Loading>Opening the table</Loading>}
+      {missing && (
+        <div className="empty first">
+          <h2>No {info?.title?.toLowerCase() || ds} table yet</h2>
+          <p>
+            Create one from synthetic data. It is written as plain Parquet and JSON files under <code>.demo/{ds}</code>, so you can
+            look at them on disk too.
+          </p>
+          <button className="btn primary" onClick={createTable} disabled={!!busy}>
+            {busy ? "Creating the table…" : "Create table"}
+          </button>
+        </div>
+      )}
+
+      {table && (
+        <main className="explorer">
+          <Timeline ds={ds} snaps={table.snaps} history={table.history} viewed={viewed} onView={view} run={run} busy={!!busy} />
+          <div className="work">
+            <div className="status">
+              {past ? (
+                <>
+                  <p>
+                    Reading <strong>v{pastVersion}</strong>, an older snapshot, with the columns it had then.
+                  </p>
+                  <button className="btn" onClick={() => view(null)}>
+                    Back to current
+                  </button>
+                  {!REPLAY && (
+                    <button
+                      className="btn"
+                      disabled={!!busy}
+                      onClick={() =>
+                        run("Rolling back", () => post(`/api/${ds}/rollback`, { snapshot_id: past.snapshot_id }))
+                          .then(() => view(null))
+                          .catch(() => {})
+                      }
+                    >
+                      Roll back to v{pastVersion}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>
+                    <strong>v{fmtInt(table.summary.version)}</strong>, current. {fmtInt(table.summary.rows)} rows in{" "}
+                    {fmtInt(table.summary.files)} files ({fmtBytes(table.summary.bytes)}),{" "}
+                    partitioned by {table.summary.partition_spec.join(" and ") || "nothing"}
+                  </p>
+                  {!REPLAY && (
+                    <button className="btn" onClick={createTable} disabled={!!busy || demoOn}>
+                      Start over
+                    </button>
+                  )}
+                </>
+              )}
+              <span className="busy" role="status">
+                {busy ? `${busy}…` : ""}
+              </span>
             </div>
-            <SafetyPanel tick={tick} />
+            <div className="tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
+              {(Object.keys(TABS) as Tab[]).map((k) => (
+                <button key={k} id={`tab-${k}`} role="tab" aria-selected={k === tab} aria-controls="panel" tabIndex={k === tab ? 0 : -1} onClick={() => setTab(k)}>
+                  {TABS[k]}
+                </button>
+              ))}
+            </div>
+            <div className="panel" id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+              {tab === "table" && <TablePanel ds={ds} viewed={viewed} currentId={current?.snapshot_id ?? null} tick={tick} />}
+              {tab === "changes" && (
+                <DiffPanel ds={ds} snaps={table.snaps} history={table.history} viewed={viewed} from={from} setFrom={setFrom} tick={tick} />
+              )}
+              {tab === "writers" && (
+                <WritersPanel
+                  ds={ds}
+                  lab={lab}
+                  setLab={setLab}
+                  events={events}
+                  run={run}
+                  busy={!!busy}
+                  onSeeChange={(a, b) => show({ tab: "changes", viewed: b, from: a })}
+                />
+              )}
+              {tab === "scan" && <ScanPanel ds={ds} viewed={viewed} examples={info?.example_filters || []} filter={filter} setFilter={setFilter} tick={tick} />}
+              {tab === "schema" && <SchemaPanel ds={ds} viewedSchema={past?.schema_id ?? null} tick={tick} run={run} busy={!!busy} />}
+              {tab === "evidence" && <EvidencePanel tick={tick} />}
+            </div>
           </div>
         </main>
       )}
-      {demoOn && <DemoMode api={demoApi} onClose={() => setDemoOn(false)} />}
-      <footer className="foot">
-        Single machine, local disk. Numbers on this page come from the API and from files in <code>results/</code>.
-      </footer>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="stat">
-      <span className="stat-value">{value}</span>
-      <span className="stat-label">{label}</span>
+      {demoOn && <Demo api={{ ds, run, show, setLab }} onClose={() => setDemoOn(false)} />}
     </div>
   );
 }

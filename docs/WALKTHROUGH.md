@@ -8,7 +8,7 @@ This is the order I would walk a senior data-infrastructure engineer through the
 make demo        # builds the page and serves http://127.0.0.1:8000
 ```
 
-Press **Load demo data**, then **Play 90-second demo**, and let it run while you read section 1. Everything on the page comes from the API, which calls the library on tables under `.demo/`.
+Press **Start guided demo**, and let it run while you read section 1. Everything on the page comes from the API, which calls the library on tables under `.demo/`.
 
 ## 1. The one idea: a commit is a `put_if_absent` (3 minutes)
 
@@ -22,7 +22,7 @@ Open `floe/commit.py`, function `run_commit`. A commit:
 4. checks its lease has not expired (the fence);
 5. claims the next version with `put_if_absent(log/v<N+1>.json)`.
 
-Step 5 is the commit point (ADR-001). Before it, nothing a reader can find has changed. After it, the new version is complete, because everything it points to was written first. A crash anywhere leaves the old version or the new one, never a mix. The dashboard's **Kill a writer mid-commit** button does this on a real table and lists the files the dead writer left behind.
+Step 5 is the commit point (ADR-001). Before it, nothing a reader can find has changed. After it, the new version is complete, because everything it points to was written first. A crash anywhere leaves the old version or the new one, never a mix. The **Kill a writer mid-commit** button under **Writers** does this on a real table and lists the files the dead writer left behind.
 
 If the claim fails, another writer took version N+1. `_rebase` reads the versions committed since this writer's base, asks `floe/conflicts.py` whether they conflict with what it is doing, and if not, rebuilds its metadata on the new base and tries N+2. Data files are not rewritten.
 
@@ -30,19 +30,19 @@ If the claim fails, another writer took version N+1. `_rebase` reads the version
 
 `floe/conflicts.py` is the conflict matrix (DESIGN.md section 5). Two appends never conflict. A delete conflicts with a concurrent commit only if that commit added rows the delete's filter could match (judged from file stats, so it is conservative) or removed a file the delete is rewriting (ADR-007). Compaction conflicts only on the bins whose input files were removed concurrently; it drops those bins and commits the rest. A schema change conflicts with appends only if the appended files lack a column the new schema requires.
 
-Show the **Concurrency lab**: 8 threads append at once. The event log shows lost races, rebases and retries. No acknowledged commit is lost; the tests check that on every seed.
+Under **Writers**, press **Race two updates to one row**. Both threads are held just before their claim until the other arrives, so both have built on the same version; the store then picks a winner. The loser's update came from a row that no longer exists, so it is refused, and the diff shows one changed cell. Then press **Run writers**: appends do not conflict, so losers rebase and land on a later version. In the claim map every version has exactly one filled cell. No acknowledged commit is lost; the tests check that on every seed.
 
 ## 3. Reading: snapshots and pruning (3 minutes)
 
 A version points at a metadata file; the metadata lists snapshots; a snapshot points at a manifest list; manifests list data files with partition values and per-column min, max, null and NaN counts. A reader loads one version and reads only what it references, so it never sees a half-written commit, and it keeps reading the same snapshot however many commits land meanwhile.
 
-Click an older band in the ice core: the file layout shows that snapshot's files. Time travel costs nothing, because old files are never modified.
+Open an older commit in the timeline: every view now reads that snapshot. Time travel costs nothing, because old files are never modified.
 
-`floe/plan.py` plans a scan in three stages: manifest partition bounds, file partition values, file column stats. Each skip records its reason. Filters on a source column are projected onto partition transforms (`ts < '2026-03-02'` becomes `day(ts) <= 2026-03-02`, inclusive, because the day holds earlier rows). DuckDB then applies the filter to the surviving files. Try the example filters in **Scan planning**.
+`floe/plan.py` plans a scan in three stages: manifest partition bounds, file partition values, file column stats. Each skip records its reason. Filters on a source column are projected onto partition transforms (`ts < '2026-03-02'` becomes `day(ts) <= 2026-03-02`, inclusive, because the day holds earlier rows). DuckDB then applies the filter to the surviving files. Try the example filters under **Scan plan**.
 
 ## 4. Schema evolution by column id (1 minute)
 
-Columns are identified by id, stored as Parquet field ids (ADR-003). Rename is metadata only. Drop then add a column with the same name: the new column gets a new id, so old files have no data for it and it reads as null. The demo does this and the filter `<col> is not null` returns zero rows.
+Columns are identified by id, stored as Parquet field ids (ADR-003). Rename is metadata only. Drop then add a column with the same name: the new column gets a new id, so old files have no data for it and it reads as null. The guided demo does this; **Changes** then lists the old column as dropped and the new one, with its new id, as added.
 
 ## 5. Garbage collection without losing data (2 minutes)
 
@@ -54,9 +54,9 @@ Expiry is a commit that removes snapshots from metadata; after it lands, files r
 - `tests/test_model.py` is a Hypothesis state machine that drives Floe and the oracle with the same operations, crashes included, and compares every snapshot.
 - `floe/sim/scheduler.py` runs threads one at a time in an order chosen by a seeded RNG, on the in-memory store with injected crashes, transient errors, ambiguous results and delays. Any failure prints its seed and replays exactly.
 - `tests/mutants.py` holds 15 deliberately broken versions of Floe, each removing one safety rule. `make mutants` runs the suite against each; all 15 are caught (`results/mutation-check.txt`).
-- `docs/bugs-found.md` lists the four real library bugs the tests found, with seeds, plus one found by hand and one found by the benchmarks.
+- `docs/bugs-found.md` lists six library bugs (four found by the tests, with seeds, and two by reviewing the design against the code), the bugs of the demo itself, and one weakness found by the benchmarks.
 
-The **Safety properties** panel shows the last real `make test` run, read from `results/test-report.json`.
+The **Evidence** view shows the last committed test run, read from `results/test-report.json`.
 
 ## Five questions a senior engineer will ask
 
@@ -70,7 +70,7 @@ For real work, you should. Floe exists to show the mechanisms end to end in code
 Two ways. They did catch real ones (docs/bugs-found.md: bugs 2 and 3 are race conditions, bug 4 only appeared at 3,000 seeds), each with a replayable seed. And the mutation check removes one safety rule at a time and confirms the suite fails each time. That shows the tests are sensitive to the rules I thought of; it cannot show there is no rule I missed.
 
 **4. "Where does it fall over?"**
-Contention: every writer retries against one version counter, and a rebase re-reads the metadata of each version it missed, so throughput stops scaling past a few writers (see the commit benchmark in the README). Metadata: manifests are JSON (ADR-002), so planning time grows with file count; the README shows the measured curve. Row-level operations are copy-on-write only, so a delete of one row rewrites a whole file. Single machine only.
+Contention: every writer retries against one version counter, and a rebase re-reads the metadata of each version it missed, so throughput stops scaling past a few writers (see docs/benchmarks.md). Metadata: manifests are JSON (ADR-002), so planning time grows with file count; docs/benchmarks.md shows the measured curve. Row-level operations are copy-on-write only, so a delete of one row rewrites a whole file. Single machine only.
 
 **5. "What would you do next?"**
 Merge-on-read delete files so small deletes stop rewriting files; a binary manifest format and manifest merging to keep planning flat at large file counts; partition evolution; and a run against a real object store with conditional writes to measure the ambiguous-result path for real.

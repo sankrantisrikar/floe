@@ -1,7 +1,9 @@
 {
   "benchmark": "skipping-payments",
-  "generated_at": "2026-12-18T17:36:58+00:00",
-  "git_commit": "7c4c6ed",
+  "generated_at": "2026-12-23T18:13:56+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 3.6,
+  "git_dirty": false,
   "hardware": {
     "os": "macOS 27.0.1",
     "machine": "arm64",
@@ -12,7 +14,7 @@
   },
   "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
   "versions": {
-    "python": "3.12.16",
+    "python": "3.13.5",
     "pyarrow": "26.0.1",
     "duckdb": "2.0.1"
   },

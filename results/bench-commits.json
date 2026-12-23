@@ -1,7 +1,9 @@
 {
   "benchmark": "commits",
-  "generated_at": "2026-12-18T17:43:35+00:00",
-  "git_commit": "7c4c6ed",
+  "generated_at": "2026-12-23T18:12:09+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 3.2,
+  "git_dirty": false,
   "hardware": {
     "os": "macOS 27.0.1",
     "machine": "arm64",
@@ -12,7 +14,7 @@
   },
   "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
   "versions": {
-    "python": "3.12.16",
+    "python": "3.13.5",
     "pyarrow": "26.0.1",
     "duckdb": "2.0.1"
   },
@@ -27,82 +29,60 @@
     {
       "writers": 1,
       "seconds": 8.0,
-      "acked_commits": 1723,
+      "acked_commits": 1585,
       "gave_up": 0,
-      "commits_per_s": 215.38,
+      "commits_per_s": 198.12,
       "retried_share": 0.0,
       "mean_attempts": 1,
       "max_attempts": 1,
       "acked_per_writer": [
-        1723
+        1585
       ],
       "top_writer_share": 1.0,
-      "final_version": 1724
+      "final_version": 1586
     },
     {
       "writers": 2,
       "seconds": 8.0,
-      "acked_commits": 1675,
+      "acked_commits": 1565,
       "gave_up": 0,
-      "commits_per_s": 209.38,
+      "commits_per_s": 195.62,
       "retried_share": 0.0006,
-      "mean_attempts": 1.016,
-      "max_attempts": 27,
+      "mean_attempts": 1.018,
+      "max_attempts": 29,
       "acked_per_writer": [
         1,
-        1674
+        1564
       ],
       "top_writer_share": 0.9994,
-      "final_version": 1676
+      "final_version": 1566
     },
     {
       "writers": 4,
       "seconds": 8.0,
-      "acked_commits": 1588,
+      "acked_commits": 1445,
       "gave_up": 0,
-      "commits_per_s": 198.5,
-      "retried_share": 0.0025,
-      "mean_attempts": 1.052,
+      "commits_per_s": 180.62,
+      "retried_share": 0.0028,
+      "mean_attempts": 1.058,
       "max_attempts": 29,
       "acked_per_writer": [
         1,
         1,
         2,
-        1584
+        1441
       ],
-      "top_writer_share": 0.9975,
-      "final_version": 1589
+      "top_writer_share": 0.9972,
+      "final_version": 1446
     },
     {
       "writers": 8,
       "seconds": 8.0,
-      "acked_commits": 1432,
+      "acked_commits": 1253,
       "gave_up": 0,
-      "commits_per_s": 179.0,
+      "commits_per_s": 156.62,
       "retried_share": 0.0056,
-      "mean_attempts": 1.133,
-      "max_attempts": 31,
-      "acked_per_writer": [
-        1,
-        1,
-        1,
-        1,
-        1,
-        1,
-        2,
-        1424
-      ],
-      "top_writer_share": 0.9944,
-      "final_version": 1433
-    },
-    {
-      "writers": 16,
-      "seconds": 8.0,
-      "acked_commits": 1175,
-      "gave_up": 0,
-      "commits_per_s": 146.88,
-      "retried_share": 0.0128,
-      "mean_attempts": 1.296,
+      "mean_attempts": 1.141,
       "max_attempts": 29,
       "acked_per_writer": [
         1,
@@ -112,6 +92,28 @@
         1,
         1,
         1,
+        1246
+      ],
+      "top_writer_share": 0.9944,
+      "final_version": 1254
+    },
+    {
+      "writers": 16,
+      "seconds": 8.0,
+      "acked_commits": 943,
+      "gave_up": 0,
+      "commits_per_s": 117.88,
+      "retried_share": 0.0159,
+      "mean_attempts": 1.357,
+      "max_attempts": 30,
+      "acked_per_writer": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
         1,
         1,
         1,
@@ -120,10 +122,10 @@
         1,
         1,
         2,
-        1159
+        927
       ],
-      "top_writer_share": 0.9864,
-      "final_version": 1176
+      "top_writer_share": 0.983,
+      "final_version": 944
     }
   ]
 }

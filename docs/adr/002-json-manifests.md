@@ -17,4 +17,4 @@ Manifests, manifest lists, metadata and version pointers are compact JSON (`json
 ## Consequences
 
 - Metadata is easy to read and to diff, and the dashboard can show it as is.
-- The cost is measured, not assumed: `bench/` reports planning time at 1K, 10K and 100K files and metadata bytes as a share of data bytes (see README results). If JSON parsing dominates planning at 100K files, the README says so.
+- The cost is measured, not assumed: `bench/` reports planning time at 1K, 10K and 100K files and metadata bytes as a share of data bytes (see docs/benchmarks.md). At 100,000 files a cold plan takes far longer than a warm one, and that gap is mostly reading and parsing JSON.
