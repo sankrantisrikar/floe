@@ -1,4 +1,4 @@
-.PHONY: install test test-ci deep lint fmt sim mutants web api demo bench replay e2e media
+.PHONY: tables install test test-ci deep lint fmt sim mutants web api demo bench replay e2e media
 
 install:
 	uv sync --all-groups
@@ -24,7 +24,7 @@ sim:  ## long simulation run: 3000 seeds per workload
 	FLOE_SEEDS=3000 uv run pytest tests/test_concurrency.py -k "no_lost or serial"
 
 mutants:  ## check that the simulation suite catches broken safety rules
-	uv run python scripts/mutation_check.py | tee results/mutation-check.txt
+	uv run python scripts/mutation_check.py
 
 web:  ## build the dashboard into web/dist
 	cd web && npm ci && npm run build
@@ -37,6 +37,9 @@ demo:  ## one command: install, build the dashboard, serve everything on http://
 	cd web && npm ci && npm run build
 	@echo "Storage explorer: http://127.0.0.1:8000"
 	uv run --group api uvicorn api.app:app --host 127.0.0.1 --port 8000
+
+tables:  ## rewrite the results tables in README.md and docs/benchmarks.md from results/
+	uv run python scripts/results_table.py
 
 replay:  ## record a real demo run and build the static site that plays it back (web/dist-replay)
 	uv run --group api python scripts/record_replay.py

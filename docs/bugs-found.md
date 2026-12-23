@@ -77,6 +77,12 @@ All 15 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 
 ## Weaknesses found in the tests themselves
 
+### The mutation check could not tell a caught mutant from a broken suite (December 23)
+
+- **Found by:** reading the output of a rerun: `tests/test_api.py` failed under all 15 mutants, including ones that cannot affect it.
+- **Cause:** the rerun emptied `results/mutation-check.txt` before starting, and a new API test required that file to have content, so one test failed whatever the mutant. The script counted any failure as a catch. The other failing tests showed that the mutants were caught, but the script alone would have reported "caught" even if they had not been.
+- **Fix:** the script first runs the suite with no mutant and stops if anything fails, and it writes its output only at the end. The results in the repository come from a run with that control.
+
 ### History checker modelled rows as a set (milestone 5)
 
 - **Found by:** `tests/test_concurrency.py::test_mixed_workload_matches_serial_replay`, seed 1000003 (`FLOE_SEED=1000003 uv run pytest tests/test_concurrency.py -k replay -s`), right after upserts were added to the workload.

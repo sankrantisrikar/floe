@@ -4,7 +4,7 @@
 
 Floe is a table format: a metadata layer that turns a directory of immutable Parquet files into a table with atomic commits, snapshot isolation, time travel, schema evolution, compaction and safe garbage collection. It is an independent implementation of ideas from the Apache Iceberg table spec [1] and the Delta Lake paper [2]. It is not compatible with either, and does not try to be.
 
-Status: approved 2026-12-18. Built: sections 2 to 10, the test plan for properties 1 to 9 and the measurements in section 9 (milestones 1 to 8). Results are in the README and `results/`. Stretch goals (merge-on-read delete files, partition evolution) are not built.
+Status: approved 2026-12-18. Built: sections 2 to 10, the test plan for properties 1 to 9 and the measurements in section 9 (milestones 1 to 8). Results are in [docs/benchmarks.md](docs/benchmarks.md) and `results/`. Checked against the code on 2026-12-23; what that found is in [docs/protocol-review.md](docs/protocol-review.md). Stretch goals (merge-on-read delete files, partition evolution) are not built.
 
 ---
 
@@ -39,7 +39,7 @@ class ObjectStore(Protocol):
 
 Assumptions, stated so they can be checked: `put_if_absent` is linearizable; `get` after a successful `put` or `put_if_absent` sees the object (read-after-write). Modern S3 offers both (conditional writes with `If-None-Match: *`), but Floe does not test against S3.
 
-**LocalStore.** `put` writes to a temp file in the same directory, fsyncs, then `os.replace`s it into place. `put_if_absent` writes and fsyncs a temp file, then `os.link(tmp, final)`, which fails atomically with `FileExistsError` if `final` exists, then unlinks the temp file. Using `link` rather than `O_CREAT|O_EXCL` matters: an exclusive create followed by a write would let a reader observe an empty or half-written version file. The parent directory is fsynced after the link.
+**LocalStore.** `put` writes to a temp file in the same directory, fsyncs, then `os.replace`s it into place. `put_if_absent` writes and fsyncs a temp file, then `os.link(tmp, final)`, which fails atomically with `FileExistsError` if `final` exists, then unlinks the temp file. Using `link` rather than `O_CREAT|O_EXCL` matters: an exclusive create followed by a write would let a reader observe an empty or half-written version file. The parent directory is fsynced after the link, and so is the parent of every directory the store creates.
 
 **SimStore.** An in-memory dict plus a `FaultPlan` and a `Scheduler` (section 7). Before every operation it calls `scheduler.step(op)`, which can:
 
@@ -116,7 +116,7 @@ Every file except `log/_hint` is written once and never modified. The only objec
   ],
   "snapshot_log": [{"timestamp_ms": 1766000000123, "snapshot_id": 4417}],
   "schema_log":   [{"schema_id": 2, "version": 6, "changes": ["rename 3 fare->fare_usd", "widen 3 float->double", "add 9 tip"]}],
-  "properties": {"commit.retry.max": "8", "target_file_bytes": "134217728"}
+  "properties": {"commit.retry.max": "8", "write.target-file-bytes": "134217728"}
 }
 ```
 
@@ -145,7 +145,7 @@ A manifest lists data files. Stats are keyed by column id, not name:
                       "3": {"min": 2.5, "max": 188.0, "nulls": 12, "nans": 0}}}}]}
 ```
 
-Manifests are carried forward unchanged by appends. A commit that removes files rewrites only the manifests that contained them. When a snapshot has more than `manifest.merge.min_count` small manifests, the commit merges them (Iceberg's manifest merging [1]). JSON is chosen over Avro or Parquet for readability; the cost is measured (metadata bytes as a share of data bytes, planning time at 100K files) and reported, not assumed (ADR-002).
+Manifests are carried forward unchanged by appends. A commit that removes files rewrites only the manifests that contained them. Manifests are never merged, so their number grows with the number of commits until compaction replaces the files they list; Iceberg merges small ones [1]. JSON is chosen over Avro or Parquet for readability; the cost is measured (metadata bytes as a share of data bytes, planning time at 100K files) and reported, not assumed (ADR-002).
 
 String stats are truncated to 16 characters: the min to its prefix (still a lower bound), the max to its prefix with the last character incremented (still an upper bound), or omitted if no such bound exists. Float min and max exclude NaN, which is counted separately.
 
@@ -165,7 +165,7 @@ Every write operation (append, delete, upsert, overwrite, compact, schema change
    - `True`: the commit is durable. This is the commit point.
    - `False`: lost the race. Go to 8.
    - `AmbiguousError`: read `log/v{B+1}` back [get]. If its `commit_id` is ours, treat as `True`; otherwise as `False`. If the read itself fails, retry the read; the answer is fixed once the object exists.
-8. **Rebase on conflict.** Load latest version `L` and every metadata between `B` and `L`. Run the operation's validation (section 5) against the files added and removed in `(B, L]`. If it fails, raise `CommitConflict` (the caller may re-plan from scratch, for example a delete re-reads data). If it passes, rebuild steps 4 and 5 on top of `L`, reusing the data files from step 3, set `B = L`, back off with seeded jitter, go to 6. After `commit.retry.max` attempts, raise `CommitConflict`.
+8. **Rebase on conflict.** Load latest version `L` and every metadata between `B` and `L`. Run the operation's validation (section 5) against the files added and removed in `(B, L]`. If it fails, raise `CommitConflict` (the caller may re-plan from scratch, for example a delete re-reads data). If it passes, rebuild steps 4 and 5 on top of `L`, reusing the data files from step 3, set `B = L`, back off with seeded jitter, go to 6. If the metadata of a version in `(B, L]` has already been swept, the check is impossible and the commit fails with `CommitConflict`. After `commit.retry.max` attempts, raise `CommitConflict`.
 9. **After success.** Delete the lease [delete]; write `log/_hint` [put]; return the snapshot id. Failures here are harmless.
 
 Why a separate pointer object rather than claiming the metadata file name directly: the commit point is a tiny object whose content is fully determined before the claim, and metadata files keep a unique name, so a lost race never leaves a half-claimed name behind. This mirrors Iceberg's "write metadata, then swap a pointer" design and Delta's numbered log entries [1, 2]. See ADR-001.
@@ -190,7 +190,7 @@ Notation for a commit `X` with base `B` that lost the race to commits `C` in `(B
 | **delete / upsert / overwrite** | conflict if any file in `Added(C)` may match `P(X)`, else rebase | conflict if `R(X) ∩ Removed(C) ≠ ∅` or any `Added(C)` may match `P(X)` | conflict if `R(X) ∩ Removed(C) ≠ ∅` | conflict | conflict | rebase |
 | **compact** | rebase | conflict for each bin that intersects `Removed(C)`; other bins commit (partial success) | same as left | rebase (output files are written with the schema the inputs had) | conflict | rebase |
 | **schema change** | rebase | rebase | rebase | conflict if `current_schema_id` changed | conflict | rebase |
-| **rollback** | conflict | conflict | conflict | conflict | conflict | conflict if target snapshot was expired, else conflict (any concurrent commit invalidates "the table as of S") |
+| **rollback** | conflict | conflict | conflict | conflict | conflict | conflict if the target snapshot was expired, else rebase (expiry changes no rows) |
 | **expire** | rebase | rebase | rebase | rebase | rebase, recompute retained set | rebase, recompute |
 
 Rules behind the table:
@@ -321,9 +321,9 @@ Concurrent runs have a second oracle: `tests/workloads.py::check_history` replay
 
 Plus ordinary unit tests: store contracts run against both stores, the conflict matrix row by row, expression evaluator truth tables, partition transforms, stats truncation.
 
-### 8.3 Results that the dashboard reads
+### 8.3 Results that the explorer reads
 
-`make test` runs pytest with a small plugin that writes `results/test-report.json`: per property, pass or fail, Hypothesis example count, seeds run, duration, git commit and timestamp. The Safety panel renders only this file. If it is missing, the panel says so.
+`make test` runs pytest with a small plugin that writes `results/test-report.json`: per property, pass or fail, Hypothesis example count, seeds run, duration, git commit and timestamp. The Evidence view renders only this file, `results/mutation-check.txt` and `results/bench-*.json`. A missing file is reported as missing.
 
 ---
 
@@ -336,6 +336,7 @@ Each benchmark writes a JSON file under `results/` that includes the hardware (`
 | Commit throughput and retry rate at 1, 2, 4, 8, 16 writers | Separate processes appending 100-row batches to a LocalStore table (fsync on) for 8 s, back to back and with a 20 ms pause; per-writer counts recorded |
 | Planning time at 1K, 10K, 100K files | Tables of that many real 10-row Parquet files, written 1,000 per commit, partitioned by day over 100 days; planning timed cold (fresh handle) and warm, with and without a one-day filter |
 | Share of files skipped | Fixed set of selective queries on partitioned and unpartitioned copies of the same data |
+| Append and query time against a plain folder of Parquet files | 200 appends of 1,000 rows to each side, interleaved, fsync on; DuckDB with one thread reads the folder with a glob, Floe through a fresh handle |
 | Query time before and after compaction | Table built from many small appends, timed with DuckDB, then compacted and timed again |
 | Metadata size share | Bytes under `metadata/` and `log/` over bytes under `data/` |
 
@@ -343,11 +344,11 @@ Datasets are synthetic and seeded, behind one switch (`--dataset trips|payments|
 
 ---
 
-## 10. API and dashboard
+## 10. API and storage explorer
 
-**API (FastAPI, `api/app.py`)**, thin: it calls the library and returns what it returns. Read-only views per dataset: `GET /api/datasets`, `/api/{name}/summary`, `/snapshots`, `/files?snapshot_id=`, `/diff?from_id=&to_id=`, `/plan?filter=&snapshot_id=`, `/schemas`, plus `/api/results` (the test report and `bench-*.json` files) and `/api/meta`. Demo drivers: `POST /api/demo/reset?dataset=`, `/api/{name}/append`, `/delete`, `/upsert`, `/schema`, `/compact`, `/rollback`, `/expire`, `/gc`, `/lab/writers` (N real threads appending at once) and `/lab/crash` (a writer killed just before or just after its k-th write, through `FaultyStore`). A WebSocket (`/api/ws`) streams commit, conflict, retry and GC events from the library's listener hook. Tables live under `.demo/` (`FLOE_DEMO_DIR`). No table logic lives in the API.
+**API (FastAPI, `api/app.py`)**, thin: it calls the library and returns what it returns. Read-only views per dataset: `GET /api/datasets`, `/api/{name}/summary`, `/snapshots`, `/files?snapshot_id=`, `/diff?from_id=&to_id=` (files), `/row-diff?from_id=&to_id=` (rows and schema, `floe/rowdiff.py`), `/plan?filter=&snapshot_id=`, `/schemas`, plus `/api/results` (the test report and `bench-*.json` files) and `/api/meta`. Demo drivers: `POST /api/demo/reset?dataset=`, `/api/{name}/append`, `/delete`, `/upsert`, `/schema`, `/compact`, `/rollback`, `/expire`, `/gc`, `/lab/race` (two threads held at the claim until both are there, then released), `/lab/writers` (N real threads appending at once) and `/lab/crash` (a writer killed just before or just after its k-th write, through `FaultyStore`). A WebSocket (`/api/ws`) streams commit, conflict, retry and GC events from the library's listener hook. Tables live under `.demo/` (`FLOE_DEMO_DIR`). Snapshot ids are sent as strings, because they are 62-bit and JavaScript would round them. No table logic lives in the API.
 
-**Dashboard (React, Vite, TypeScript)**, one page: header with wordmark, tagline, dataset switcher and theme toggle (ice-blue accent); snapshot timeline with click-to-time-travel and two-point diff; file layout by partition and size; scan-plan funnel; concurrency lab with live events and a crash button; schema history; safety panel; a 90-second scripted demo mode. Every number comes from the API or a `results/` file.
+**Storage explorer (React, Vite, TypeScript)**, one page. The commit timeline is always visible; opening an older commit makes every view read that snapshot. The views are rows and files, changes (a row-level diff with changed cells and schema changes matched by column id), writers, scan plan, schema, and evidence. The writers view draws a claim map: one row per writer, one column per version, a filled cell for the claim that won and a hollow one for each that lost. A column with two filled cells would be a broken commit protocol. A guided demo of about 75 seconds drives the real API. `make replay` records that run and builds a static copy of the page that plays the recorded responses back and says so.
 
 ---
 
@@ -364,14 +365,15 @@ Datasets are synthetic and seeded, behind one switch (`--dataset trips|payments|
 ## 12. Repository layout
 
 ```
-floe/            library: store/, metadata.py, commit.py, conflicts.py, schema.py,
-                 partition.py, expr.py, plan.py, read.py, write.py, ops/, gc.py, sim/
+floe/            library: store/, metadata.py, log.py, commit.py, conflicts.py, schema.py,
+                 partition.py, stats.py, expr.py, plan.py, io.py, query.py, ops/, gc.py,
+                 inspect.py, rowdiff.py, sim/
 api/             FastAPI app
-web/             React + Vite + TypeScript dashboard
+web/             React + Vite + TypeScript storage explorer, browser tests, recorded replay
 tests/           unit, property, simulation tests; oracle.py
 bench/           benchmark scripts
 results/         machine-written results only
-docs/            adr/, bugs-found.md, WALKTHROUGH.md, RESUME.md
+docs/            adr/, benchmarks.md, bugs-found.md, protocol-review.md, WALKTHROUGH.md, RESUME.md, media/
 Makefile         make demo, make test, make bench
 ```
 

@@ -1,17 +1,23 @@
-"""Print the README's results tables from the files in results/.
+"""Write the results tables in README.md and docs/benchmarks.md from results/.
 
-    uv run python scripts/results_table.py
+    uv run python scripts/results_table.py          # rewrite the tables
+    uv run python scripts/results_table.py --check  # fail if they are out of date (CI)
 
-Every number in the README's results section is copied from this output,
-so each one traces to a named file.
+Tables sit between ``<!-- results:NAME -->`` and ``<!-- /results -->`` markers.
+Nothing between the markers is written by hand, so each number traces to a file.
 """
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
+import re
+import sys
 from pathlib import Path
 
-R = Path(__file__).resolve().parents[1] / "results"
+ROOT = Path(__file__).resolve().parents[1]
+R = ROOT / "results"
 
 
 def load(name: str) -> dict:
@@ -26,7 +32,6 @@ def commits() -> None:
     a = load("bench-commits.json")
     paced = sorted(R.glob("bench-commits-paced-*.json"))
     b = json.loads(paced[0].read_text()) if paced else None
-    print(f"Hardware: {a['hardware_line']}\n")
     print("**Commit throughput** (`results/bench-commits.json`", end="")
     print(f", `results/{paced[0].name}`)" if b else ")", end="\n\n")
     print(
@@ -113,9 +118,122 @@ def tests() -> None:
     print()
 
 
+def baseline() -> None:
+    b = load("bench-baseline.json")
+    print("**Against a plain folder of Parquet files** (`results/bench-baseline.json`, medians)\n")
+    print("| Measurement | Plain folder | Floe | Floe / plain |")
+    print("|---|---|---|---|")
+    for c in b["comparisons"]:
+        ratio = c["floe_ms"] / c["plain_ms"]
+        print(f"| {c['name']} | {c['plain_ms']} ms | {c['floe_ms']} ms | {ratio:.1f}x |")
+    print()
+
+
+def mutants() -> None:
+    lines = (R / "mutation-check.txt").read_text().splitlines()
+    rows = [re.match(r"(CAUGHT|SURVIVED)\s+(\S+): (\d+) failing", x) for x in lines]
+    rows = [m for m in rows if m]
+    caught = sum(m[1] == "CAUGHT" for m in rows)
+    print(
+        f"**Broken on purpose** (`results/mutation-check.txt`): {caught} of {len(rows)} mutants caught.\n"
+    )
+    print("| Mutant | Result | Failing tests |")
+    print("|---|---|---|")
+    for m in rows:
+        print(f"| {m[2]} | {m[1].lower()} | {m[3]} |")
+    print()
+
+
+def environment() -> None:
+    print("| File | Commit | Date | Python | pyarrow | DuckDB |")
+    print("|---|---|---|---|---|---|")
+    lines = set()
+    for f in sorted(R.glob("bench-*.json")):
+        d = json.loads(f.read_text())
+        lines.add(d["hardware_line"])
+        v = d["versions"]
+        dirty = " (dirty)" if d.get("git_dirty") else ""
+        print(
+            f"| `{f.name}` | {d['git_commit']}{dirty} | {d['generated_at'][:10]} "
+            f"| {v['python']} | {v['pyarrow']} | {v['duckdb']} |"
+        )
+    print("\nMachine: " + "; ".join(sorted(lines)) + ".\n")
+
+
+def summary() -> None:
+    """The short table in the README."""
+    t = load("test-report.json")
+    mut = (R / "mutation-check.txt").read_text().splitlines()
+    mut = [m for m in mut if m.startswith(("CAUGHT", "SURVIVED"))]
+    caught = sum(m.startswith("CAUGHT") for m in mut)
+    base = {c["name"]: c for c in load("bench-baseline.json")["comparisons"]}
+    runs = load("bench-commits.json")["runs"]
+    plan = load("bench-planning.json")["runs"][-1]
+    skip = load("bench-skipping-payments.json")["queries"]
+    merchant = next(q for q in skip if q["filter"].startswith("merchant_id"))
+    pay = load("bench-compaction-payments.json")
+    print("| What | Baseline | Floe |")
+    print("|---|---|---|")
+    for name, c in base.items():
+        print(f"| {name} | plain Parquet folder: {c['plain_ms']} ms | {c['floe_ms']} ms |")
+    print(
+        f"| Files skipped for `{merchant['filter']}` "
+        f"| no partitioning: {pct(merchant['unpartitioned']['skipped_share'])} "
+        f"| bucketed by merchant: {pct(merchant['partitioned']['skipped_share'])} |"
+    )
+    print(
+        f"| Query over {pay['files_before']:,} small files | before compaction: {pay['query_ms_before']} ms "
+        f"| after, {pay['files_after']:,} files: {pay['query_ms_after']} ms |"
+    )
+    print(
+        f"| Commits per second, back to back | {runs[0]['writers']} writer: {runs[0]['commits_per_s']} "
+        f"| {runs[-1]['writers']} writers: {runs[-1]['commits_per_s']} |"
+    )
+    print(
+        f"| Planning over {plan['files']:,} files, metadata not cached | - "
+        f"| {plan['plans']['none_cold']['median_ms']} ms |"
+    )
+    print(
+        f"\nTests: {t['totals']['passed']:,} passed and {t['totals']['failed']} failed at commit "
+        f"{t['git_commit']} (`make deep`: Hypothesis profile `{t['hypothesis_profile']}`, "
+        f"{t['sim_seeds']:,} seeds per simulation workload). "
+        f"The suite caught {caught} of {len(mut)} versions of the library broken on purpose.\n"
+    )
+    print(f"Machine: {load('bench-commits.json')['hardware_line']}.\n")
+
+
+BLOCKS = {
+    f.__name__: f
+    for f in (summary, tests, mutants, baseline, commits, planning, skipping, compaction)
+} | {"environment": environment}
+
+
+def render(name: str) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        BLOCKS[name]()
+    return out.getvalue().strip()
+
+
+def main() -> int:
+    check = "--check" in sys.argv[1:]
+    stale = []
+    for path in (ROOT / "README.md", ROOT / "docs" / "benchmarks.md"):
+        old = path.read_text()
+        new = re.sub(
+            r"(<!-- results:(\w+) -->\n).*?(<!-- /results -->)",
+            lambda m: f"{m[1]}{render(m[2])}\n{m[3]}",
+            old,
+            flags=re.S,
+        )
+        if new != old:
+            stale.append(path.name)
+            if not check:
+                path.write_text(new)
+    if stale:
+        print(f"{'out of date' if check else 'updated'}: {', '.join(stale)}")
+    return 1 if check and stale else 0
+
+
 if __name__ == "__main__":
-    tests()
-    commits()
-    planning()
-    skipping()
-    compaction()
+    raise SystemExit(main())
