@@ -17,7 +17,7 @@ await page.waitForTimeout(1500);
 await page.getByRole("button", { name: "Start guided demo" }).click();
 const marks = {};
 for (let i = 1; i <= 7; i++) {
-  await page.getByText(`${i} of 7`).waitFor({ timeout: 60_000 });
+  await page.getByText(`Step ${i} of 7`).waitFor({ timeout: 60_000 });
   marks[i] = (Date.now() - t0) / 1000;
 }
 await page.getByText("That is the tour").waitFor({ timeout: 60_000 });

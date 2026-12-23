@@ -30,7 +30,7 @@ let race: Json = null;
 const STEPS: Step[] = [
   {
     title: "Create a table",
-    caption: "Four appends to plain Parquet files on local disk. Each one is an atomic commit, listed on the left.",
+    caption: "Four appends to plain Parquet files on local disk. Each one is an atomic commit and a new version.",
     seconds: 9,
     act: async (a) => {
       a.setLab(null);
@@ -148,19 +148,19 @@ export default function Demo({ api, onClose }: { api: DemoApi; onClose: () => vo
           <p>
             {done
               ? REPLAY
-                ? "Open any commit on the left to explore the recorded table."
+                ? "Open any commit in the list to explore the recorded table."
                 : "Everything stays live. Race your own writers, change the schema or try a filter."
               : STEPS[i].caption}
           </p>
         </div>
         <div className="demo-controls">
-          <span className="muted">{done ? "" : `${i + 1} of ${STEPS.length}`}</span>
+          <span className="muted">{done ? "" : `Step ${i + 1} of ${STEPS.length}${REPLAY ? ", recorded" : ""}`}</span>
           {!done && (
             <>
               <button className="btn" onClick={() => setPaused(!paused)}>
                 {paused ? "Resume" : "Pause"}
               </button>
-              <button className="btn" onClick={() => go(i + 1)} disabled={!ready}>
+              <button className="btn primary" onClick={() => go(i + 1)} disabled={!ready}>
                 Next
               </button>
             </>

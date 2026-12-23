@@ -1,4 +1,4 @@
-.PHONY: tables install test test-ci deep lint fmt sim mutants web api demo bench replay e2e media
+.PHONY: record tables install test test-ci deep lint fmt sim mutants web api demo bench replay e2e media
 
 install:
 	uv sync --all-groups
@@ -40,6 +40,8 @@ demo:  ## one command: install, build the dashboard, serve everything on http://
 
 tables:  ## rewrite the results tables in README.md and docs/benchmarks.md from results/
 	uv run python scripts/results_table.py
+
+record: replay media  ## re-create the replay, video, GIF and screenshots from real runs
 
 replay:  ## record a real demo run and build the static site that plays it back (web/dist-replay)
 	uv run --group api python scripts/record_replay.py

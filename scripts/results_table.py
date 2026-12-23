@@ -120,12 +120,18 @@ def tests() -> None:
 
 def baseline() -> None:
     b = load("bench-baseline.json")
-    print("**Against a plain folder of Parquet files** (`results/bench-baseline.json`, medians)\n")
-    print("| Measurement | Plain folder | Floe | Floe / plain |")
-    print("|---|---|---|---|")
+    print(
+        "**Against a plain folder of Parquet files** (`results/bench-baseline.json`; median, with the middle half of the samples in brackets)\n"
+    )
+    print("| Measurement | Samples | Plain folder | Floe | Floe / plain |")
+    print("|---|---|---|---|---|")
     for c in b["comparisons"]:
         ratio = c["floe_ms"] / c["plain_ms"]
-        print(f"| {c['name']} | {c['plain_ms']} ms | {c['floe_ms']} ms | {ratio:.1f}x |")
+        (p1, p3), (f1, f3) = c["plain_quartiles_ms"], c["floe_quartiles_ms"]
+        print(
+            f"| {c['name']} | {c['samples']} each | {c['plain_ms']} ms ({p1} to {p3}) "
+            f"| {c['floe_ms']} ms ({f1} to {f3}) | {ratio:.1f}x |"
+        )
     print()
 
 

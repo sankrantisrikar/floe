@@ -11,6 +11,14 @@ test("says it is a recording and never calls an API", async ({ page }) => {
   expect(calls).toEqual([]);
 });
 
+test("the recording label is on the first screen of a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator(".replay-note")).toBeInViewport({ ratio: 1 });
+  await page.getByRole("button", { name: "Start guided demo" }).click();
+  await expect(page.locator(".demo-controls")).toContainText("recorded");
+});
+
 test("every commit, tab and comparison in the finished run was recorded", async ({ page }) => {
   await page.goto("/");
   const commits = page.locator("button.commit");
@@ -45,7 +53,7 @@ test("the guided demo plays through, twice", async ({ page }) => {
   for (let round = 0; round < 2; round++) {
     await page.getByRole("button", { name: "Start guided demo" }).click();
     for (let i = 1; i <= 7; i++) {
-      await expect(page.locator(".demo-controls")).toContainText(`${i} of 7`);
+      await expect(page.locator(".demo-controls")).toContainText(`Step ${i} of 7, recorded`);
       await page.getByRole("button", { name: "Next" }).click();
       await expect(page.getByRole("alert")).toHaveCount(0);
     }

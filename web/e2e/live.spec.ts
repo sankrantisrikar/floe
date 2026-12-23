@@ -79,6 +79,20 @@ for (const ds of ["trips", "payments", "orders"]) {
   });
 }
 
+test("a load that fails during a reset leaves no error behind", async ({ page }) => {
+  // The page reads the table while the reset deletes it; forced here, a matter of timing in real use.
+  let failed = 0;
+  await page.route("**/api/trips/summary", async (route) => {
+    if (failed++) return route.continue();
+    await route.fulfill({ status: 400, json: { error: "NotFound", message: "metadata/v5.metadata.json" } });
+  });
+  await page.goto("/?dataset=trips");
+  await expect(page.getByRole("alert")).toContainText("metadata/v5");
+  await page.request.post("/api/trips/append", { data: {} });
+  await expect(page.locator("button.commit").first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("the page does not scroll sideways on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const tab of await page.getByRole("tab").all()) {

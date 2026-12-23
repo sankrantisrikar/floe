@@ -26,13 +26,18 @@ from floe.datasets import DATASETS
 from floe.io import parquet_bytes
 
 
+def stats(times: list[float]) -> dict[str, float]:
+    q1, med, q3 = statistics.quantiles(times, n=4)
+    return {"median": round(med, 2), "q1": round(q1, 2), "q3": round(q3, 2)}
+
+
 def ms(fn, reps: int) -> dict[str, float]:
     times = []
     for _ in range(reps):
         t0 = time.perf_counter()
         fn()
         times.append((time.perf_counter() - t0) * 1000)
-    return {"median": round(statistics.median(times), 2), "min": round(min(times), 2)}
+    return stats(times)
 
 
 def main() -> None:
@@ -99,20 +104,15 @@ def main() -> None:
             ("full", f"Aggregate all {total:,} rows"),
             ("selective", "Read 500 rows by id range"),
         ]
-        timings["append"] = {
-            "plain": {
-                "median": round(statistics.median(plain_ms), 2),
-                "min": round(min(plain_ms), 2),
-            },
-            "floe": {"median": round(statistics.median(floe_ms), 2), "min": round(min(floe_ms), 2)},
-        }
+        timings["append"] = {"plain": stats(plain_ms), "floe": stats(floe_ms)}
         comparisons = [
             {
                 "name": label,
                 "plain_ms": timings[k]["plain"]["median"],
                 "floe_ms": timings[k]["floe"]["median"],
-                "plain_min_ms": timings[k]["plain"]["min"],
-                "floe_min_ms": timings[k]["floe"]["min"],
+                "plain_quartiles_ms": [timings[k]["plain"]["q1"], timings[k]["plain"]["q3"]],
+                "floe_quartiles_ms": [timings[k]["floe"]["q1"], timings[k]["floe"]["q3"]],
+                "samples": len(plain_ms) if k == "append" else a.reps,
             }
             for k, label in labels
         ]

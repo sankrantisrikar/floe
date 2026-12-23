@@ -130,6 +130,13 @@ All 15 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 - **Cause:** the WebSocket handler noticed a closed page only when it next sent an event. With no commits happening it never did, so each page load left a task behind, and stopping `make demo` waited for ever once a page had been open.
 - **Fix:** the handler also waits on the socket and ends when the page closes or the server stops. `test_event_stream_ends_when_the_page_closes` times out without the fix.
 
+### A load that failed during a reset left its error on screen (found December 23)
+
+- **Found by:** a browser test of the guided demo that had passed before and began to fail on every run, after changes to styling and labels only.
+- **Cause:** the page reads the table when it opens, and the demo starts by deleting and rebuilding that table. A read that landed in between failed with the path of a metadata file. The page kept load errors in the same place as the errors of buttons, which only the next button press cleared, so the message stayed although the next load had worked.
+- **Fix:** load errors are kept apart and cleared by the next load that succeeds. The test forces the failure instead of waiting for it.
+- **Test:** `web/e2e/live.spec.ts`, "a load that fails during a reset leaves no error behind".
+
 ### The demo writers broke after a column rename (milestone 7 code, found in milestone 8)
 
 - **Found by:** using the dashboard while preparing the README screenshot: after renaming `tip` to `tip_usd`, **Kill a writer mid-commit** returned `SchemaError: columns not in table schema: ['tip']`.

@@ -125,6 +125,22 @@ function Race({ x, onSeeChange }: { x: Json; onSeeChange: Props["onSeeChange"] }
         )}
       </p>
       <ClaimMap events={x.events} writers={names} base={x.base_version} />
+      {row && (
+        <p className="outcome">
+          {row.column} for {Object.entries(row.key).map(([k, v]) => `${k} ${v}`).join(", ")} was {fmtCell(row.before)} and is now{" "}
+          <strong>{row.after.map(fmtCell).join(", ")}</strong>.{" "}
+          {winner && (
+            <button className="link" onClick={() => onSeeChange(x.base_snapshot_id, x.writers[winner].snapshot_id)}>
+              See the change
+            </button>
+          )}
+        </p>
+      )}
+      {!row && (
+        <p className="outcome">
+          The table went from {fmtInt(x.rows_before)} to <strong>{fmtInt(x.rows_after)}</strong> rows. Both batches are in.
+        </p>
+      )}
       <div className="lanes">
         {names.map((n) => (
           <div key={n} className="lane">
@@ -149,22 +165,6 @@ function Race({ x, onSeeChange }: { x: Json; onSeeChange: Props["onSeeChange"] }
           </div>
         ))}
       </div>
-      {row && (
-        <p className="outcome">
-          {row.column} for {Object.entries(row.key).map(([k, v]) => `${k} ${v}`).join(", ")} was {fmtCell(row.before)} and is now{" "}
-          <strong>{row.after.map(fmtCell).join(", ")}</strong>.{" "}
-          {winner && (
-            <button className="link" onClick={() => onSeeChange(x.base_snapshot_id, x.writers[winner].snapshot_id)}>
-              See the change
-            </button>
-          )}
-        </p>
-      )}
-      {!row && (
-        <p className="outcome">
-          The table went from {fmtInt(x.rows_before)} to <strong>{fmtInt(x.rows_after)}</strong> rows. Both batches are in.
-        </p>
-      )}
     </section>
   );
 }

@@ -57,6 +57,9 @@ export default function App() {
   const [events, setEvents] = useState<FloeEvent[]>([]);
   const [tick, setTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from action errors: a load can fail while a reset replaces the table,
+  // and the next load that works must clear it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [demoOn, setDemoOn] = useState(params.get("demo") === "1");
   const timer = useRef<number | null>(null);
@@ -76,19 +79,23 @@ export default function App() {
         if (!live) return;
         setTable({ summary, snaps: h.snapshots, history: h.history });
         setMissing(false);
+        setLoadError(null);
         // The opened snapshot may just have been expired, or the table reset.
         setViewed((v) => (v && h.snapshots.some((s: Snapshot) => s.snapshot_id === v) ? v : null));
       })
       .catch((e) => {
         if (!live) return;
         setTable(null);
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-        else setError(e.message);
+        const gone = e instanceof ApiError && e.status === 404;
+        setMissing(gone);
+        setLoadError(gone ? null : `Could not open the table. ${e.message}`);
       });
     return () => {
       live = false;
     };
   }, [ds, tick]);
+
+  const shownError = error ?? (busy ? null : loadError);
 
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
@@ -134,6 +141,7 @@ export default function App() {
     setDs(name);
     setTable(null);
     setMissing(false);
+    setLoadError(null);
     setViewed(null);
     setFrom(null);
     setFilter("");
@@ -210,16 +218,22 @@ export default function App() {
         </p>
       )}
 
-      {error && (
+      {shownError && (
         <div className="error" role="alert">
-          <span>{error}</span>
-          <button className="link" onClick={() => setError(null)}>
-            Dismiss
-          </button>
+          <span>{shownError}</span>
+          {error ? (
+            <button className="link" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          ) : (
+            <button className="link" onClick={refresh}>
+              Try again
+            </button>
+          )}
         </div>
       )}
 
-      {!table && !missing && !error && <Loading>Opening the table</Loading>}
+      {!table && !missing && !shownError && <Loading>Opening the table</Loading>}
       {missing && (
         <div className="empty first">
           <h2>No {info?.title?.toLowerCase() || ds} table yet</h2>

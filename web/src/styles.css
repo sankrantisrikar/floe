@@ -3,37 +3,39 @@
 
 :root,
 [data-theme="light"] {
-  --bg: #f1f2f2;
-  --surface: #ffffff;
+  --page: #f1f2f2;
+  --sheet: #ffffff;
   --sunk: #f6f7f7;
   --line: #d5d9db;
-  --text: #1c2124;
-  --muted: #5a646a;
-  --ice: #1f6f99;
-  --ice-soft: #dcebf3;
-  --on-ice: #ffffff;
-  --won: #22724b;
-  --lost: #b0382c;
-  --lost-soft: #fbeae7;
-  --won-soft: #e2f1e9;
+  --ink: #1c2124;
+  --soft: #5a646a;
+  --accent: #1f6f99;
+  --accent-wash: #dcebf3;
+  --accent-ink: #ffffff;
+  --yes: #22724b;
+  --no: #b0382c;
+  --no-wash: #fbeae7;
+  --yes-wash: #e2f1e9;
   --file: #b9c1c5;
+  --replay: #e3a63a;
+  --replay-ink: #2a1a00;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
-  --bg: #1a1c1e;
-  --surface: #232628;
+  --page: #1a1c1e;
+  --sheet: #232628;
   --sunk: #2b2f31;
   --line: #3d4346;
-  --text: #e9ecee;
-  --muted: #a3adb3;
-  --ice: #82c3e6;
-  --ice-soft: #253e4c;
-  --on-ice: #0f2430;
-  --won: #7ccda3;
-  --lost: #f09a8d;
-  --lost-soft: #45292a;
-  --won-soft: #223c30;
+  --ink: #e9ecee;
+  --soft: #a3adb3;
+  --accent: #82c3e6;
+  --accent-wash: #253e4c;
+  --accent-ink: #0f2430;
+  --yes: #7ccda3;
+  --no: #f09a8d;
+  --no-wash: #45292a;
+  --yes-wash: #223c30;
   --file: #59636a;
   color-scheme: dark;
 }
@@ -43,8 +45,8 @@
 }
 body {
   margin: 0;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--page);
+  color: var(--ink);
   font: 400 15px/1.5 "Schibsted Grotesk Variable", system-ui, sans-serif;
 }
 h1,
@@ -71,7 +73,7 @@ h1 {
 }
 h1 span {
   font-weight: 400;
-  color: var(--muted);
+  color: var(--soft);
   margin-left: 6px;
 }
 h2 {
@@ -98,11 +100,11 @@ textarea {
   color: inherit;
 }
 :focus-visible {
-  outline: 2px solid var(--ice);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .muted {
-  color: var(--muted);
+  color: var(--soft);
 }
 .sr-only {
   position: absolute;
@@ -115,7 +117,7 @@ textarea {
 /* Controls */
 
 .btn {
-  background: var(--surface);
+  background: var(--sheet);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 5px 12px;
@@ -123,23 +125,23 @@ textarea {
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) {
-  border-color: var(--muted);
+  border-color: var(--soft);
 }
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
 .btn.primary {
-  background: var(--ice);
-  border-color: var(--ice);
-  color: var(--on-ice);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 650;
 }
 .link {
   background: none;
   border: 0;
   padding: 0;
-  color: var(--ice);
+  color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
@@ -147,7 +149,7 @@ textarea {
 select,
 input,
 textarea {
-  background: var(--surface);
+  background: var(--sheet);
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 5px 9px;
@@ -174,7 +176,11 @@ textarea {
   margin-right: auto;
 }
 .replay-note {
-  background: var(--ice-soft);
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--replay);
+  color: var(--replay-ink);
   border-radius: 6px;
   padding: 9px 14px;
   margin-bottom: 14px;
@@ -183,14 +189,14 @@ textarea {
   display: flex;
   justify-content: space-between;
   gap: 16px;
-  background: var(--lost-soft);
-  color: var(--lost);
+  background: var(--no-wash);
+  color: var(--no);
   border-radius: 6px;
   padding: 9px 14px;
   margin-bottom: 14px;
 }
 .problem {
-  color: var(--lost);
+  color: var(--no);
 }
 .empty {
   max-width: 60ch;
@@ -210,7 +216,7 @@ textarea {
 .explorer {
   display: grid;
   grid-template-columns: 310px minmax(0, 1fr);
-  background: var(--surface);
+  background: var(--sheet);
   border: 1px solid var(--line);
   border-radius: 10px;
   overflow: clip;
@@ -260,14 +266,14 @@ button.commit {
   cursor: pointer;
 }
 button.commit:hover {
-  background: var(--surface);
+  background: var(--sheet);
 }
 button.commit:focus-visible {
   outline-offset: -2px;
 }
 .commit[aria-pressed="true"] {
-  background: var(--ice-soft);
-  border-left-color: var(--ice);
+  background: var(--accent-wash);
+  border-left-color: var(--accent);
 }
 .commit-v {
   font-weight: 650;
@@ -279,7 +285,7 @@ button.commit:focus-visible {
 }
 .commit-time,
 .commit-what {
-  color: var(--muted);
+  color: var(--soft);
   font-size: 13px;
 }
 .commit-what {
@@ -287,40 +293,40 @@ button.commit:focus-visible {
 }
 .commit.quiet .commit-v {
   font-weight: 400;
-  color: var(--muted);
+  color: var(--soft);
 }
 .badge {
   font-size: 12px;
-  color: var(--ice);
+  color: var(--accent);
   font-weight: 650;
 }
 .op {
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  background: var(--ice);
+  background: var(--accent);
   flex: none;
 }
 .op-create,
 .op-schema,
 .op-expire {
   background: none;
-  border: 2px solid var(--muted);
+  border: 2px solid var(--soft);
 }
 .op-upsert,
 .op-overwrite {
   border-radius: 50%;
 }
 .op-delete {
-  background: var(--lost);
+  background: var(--no);
   height: 3px;
 }
 .op-compact {
-  background: var(--muted);
+  background: var(--soft);
 }
 .op-rollback {
   background: none;
-  border: 2px solid var(--ice);
+  border: 2px solid var(--accent);
   border-radius: 50%;
 }
 .timeline-actions {
@@ -352,7 +358,7 @@ button.commit:focus-visible {
   margin-right: auto;
 }
 .busy:not(:empty) {
-  color: var(--ice);
+  color: var(--accent);
   font-weight: 650;
 }
 .tabs {
@@ -367,17 +373,17 @@ button.commit:focus-visible {
   border: 0;
   border-bottom: 3px solid transparent;
   padding: 7px 0 6px;
-  color: var(--muted);
+  color: var(--soft);
   cursor: pointer;
   white-space: nowrap;
 }
 .tabs button:hover {
-  color: var(--text);
+  color: var(--ink);
 }
 .tabs button[aria-selected="true"] {
-  color: var(--text);
+  color: var(--ink);
   font-weight: 700;
-  border-bottom-color: var(--ice);
+  border-bottom-color: var(--accent);
 }
 .tabs button:focus-visible {
   outline-offset: -2px;
@@ -418,8 +424,15 @@ summary {
 
 /* Tables */
 
+/* A shadow at an edge means there is more table past it. */
 .scroll {
   overflow-x: auto;
+  background:
+    linear-gradient(90deg, var(--sheet) 30%, transparent) 0 0 / 36px 100% local,
+    linear-gradient(270deg, var(--sheet) 30%, transparent) 100% 0 / 36px 100% local,
+    linear-gradient(90deg, rgb(0 0 0 / 0.22), transparent) 0 0 / 12px 100% scroll,
+    linear-gradient(270deg, rgb(0 0 0 / 0.22), transparent) 100% 0 / 12px 100% scroll;
+  background-repeat: no-repeat;
 }
 .data {
   border-collapse: collapse;
@@ -429,7 +442,7 @@ summary {
 .data th {
   text-align: left;
   font-weight: 400;
-  color: var(--muted);
+  color: var(--soft);
 }
 .data th,
 .data td {
@@ -438,20 +451,20 @@ summary {
   white-space: nowrap;
 }
 .data .null {
-  color: var(--muted);
+  color: var(--soft);
   font-style: italic;
 }
 .data .bad {
-  color: var(--lost);
+  color: var(--no);
   font-weight: 700;
 }
 del {
-  color: var(--lost);
-  background: var(--lost-soft);
+  color: var(--no);
+  background: var(--no-wash);
 }
 ins {
-  color: var(--won);
-  background: var(--won-soft);
+  color: var(--yes);
+  background: var(--yes-wash);
   text-decoration: none;
   font-weight: 650;
 }
@@ -494,7 +507,7 @@ ins {
   gap: 2px;
 }
 .part-size {
-  color: var(--muted);
+  color: var(--soft);
   text-align: right;
 }
 .file {
@@ -505,14 +518,14 @@ ins {
   background: var(--file);
 }
 .file.fresh {
-  background: var(--ice);
+  background: var(--accent);
 }
 .legend {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-  color: var(--muted);
+  color: var(--soft);
   font-size: 13px;
   margin-top: 10px;
 }
@@ -587,7 +600,7 @@ ins {
 .claim-map th {
   font-variant-numeric: tabular-nums;
   font-weight: 400;
-  color: var(--muted);
+  color: var(--soft);
   font-size: 13px;
   text-align: center;
   min-width: 26px;
@@ -597,10 +610,10 @@ ins {
   padding-right: 12px;
   position: sticky;
   left: 0;
-  background: var(--surface);
+  background: var(--sheet);
 }
 .claim-map tbody th {
-  color: var(--text);
+  color: var(--ink);
   font-size: 14px;
   white-space: nowrap;
 }
@@ -619,12 +632,12 @@ ins {
   font-weight: 700;
 }
 .claim.won {
-  background: var(--ice);
-  color: var(--on-ice);
+  background: var(--accent);
+  color: var(--accent-ink);
 }
 .claim.lost {
-  border: 2px solid var(--lost);
-  color: var(--lost);
+  border: 2px solid var(--no);
+  color: var(--no);
 }
 .claim-map.wide td {
   width: 120px;
@@ -649,7 +662,7 @@ ins {
 }
 .lane-ms {
   white-space: nowrap;
-  color: var(--muted);
+  color: var(--soft);
   text-align: right;
 }
 .lane h4 {
@@ -665,10 +678,10 @@ ins {
   margin-left: 6px;
 }
 .verdict.committed {
-  color: var(--won);
+  color: var(--yes);
 }
 .verdict.refused {
-  color: var(--lost);
+  color: var(--no);
 }
 .outcome {
   margin-top: 16px;
@@ -679,8 +692,8 @@ ins {
   border-left: 3px solid var(--line);
 }
 .writes .died {
-  border-left-color: var(--lost);
-  color: var(--lost);
+  border-left-color: var(--no);
+  color: var(--no);
 }
 .writes + p {
   margin-top: 12px;
@@ -724,8 +737,8 @@ ins {
   cursor: pointer;
 }
 .chip[aria-pressed="true"] {
-  border-color: var(--ice);
-  background: var(--ice-soft);
+  border-color: var(--accent);
+  background: var(--accent-wash);
 }
 .funnel {
   display: grid;
@@ -751,7 +764,7 @@ ins {
   display: block;
   height: 100%;
   min-width: 2px;
-  background: var(--ice);
+  background: var(--accent);
   border-radius: 3px;
 }
 .skips {
@@ -795,8 +808,8 @@ ins {
   bottom: 16px;
   transform: translateX(-50%);
   width: min(1000px, calc(100vw - 24px));
-  background: var(--text);
-  color: var(--bg);
+  background: var(--ink);
+  color: var(--page);
   border-radius: 10px;
   overflow: hidden;
 }
@@ -806,7 +819,7 @@ ins {
 .demo-progress span {
   display: block;
   height: 100%;
-  background: var(--ice);
+  background: var(--accent);
 }
 .demo-body {
   display: flex;
@@ -832,6 +845,10 @@ ins {
 .demo .btn {
   background: transparent;
   border-color: currentColor;
+}
+.demo .btn.primary {
+  background: var(--page);
+  color: var(--ink);
 }
 .demo :focus-visible {
   outline-color: currentColor;
@@ -882,8 +899,37 @@ ins {
   }
 }
 
+/* On a phone the tour needs the room: the table's status line already names the version. */
+@media (max-width: 860px) {
+  .with-demo .timeline {
+    display: none;
+  }
+  .with-demo .replay-note {
+    position: static;
+  }
+  .demo-text {
+    font-size: 15px;
+  }
+  .demo-controls {
+    flex-wrap: wrap;
+  }
+  .demo-controls .muted {
+    flex-basis: 100%;
+  }
+}
+
 /* The tour runs the writers itself; hiding its controls keeps the result above the bar. */
 .with-demo .lab-controls,
 .with-demo .log {
   display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
