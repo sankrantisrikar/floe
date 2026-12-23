@@ -59,9 +59,25 @@ app = FastAPI(title="Floe demo API", version="0.1.0")
 # JSON ---------------------------------------------------------------------------
 
 
+# Snapshot ids are 62-bit. JavaScript reads JSON numbers as doubles and rounds
+# anything past 2**53, so ids cross the wire as strings.
+ID_KEYS = {"snapshot_id", "parent_id", "current_snapshot_id", "added_snapshot_id"} | {
+    "target_snapshot_id",
+    "expired_snapshot_ids",
+    "from",
+    "to",
+}
+
+
+def _ids(v: Any) -> Any:
+    if isinstance(v, list | tuple):
+        return [_ids(x) for x in v]
+    return str(v) if isinstance(v, int) else v
+
+
 def jsonable(v: Any) -> Any:
     if isinstance(v, dict):
-        return {str(k): jsonable(x) for k, x in v.items()}
+        return {str(k): _ids(x) if k in ID_KEYS else jsonable(x) for k, x in v.items()}
     if isinstance(v, list | tuple):
         return [jsonable(x) for x in v]
     if isinstance(v, dt.datetime | dt.date):

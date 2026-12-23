@@ -120,3 +120,21 @@ def test_retrying_store_retries_transient_only():
     store = RetryingStore(inner, sleep=lambda s: None)
     store.put("a", b"1")
     assert inner.get("a") == b"1"
+
+
+def test_local_put_syncs_every_directory_it_creates(tmp_path, monkeypatch):
+    """A new partition directory is an entry in its parent. Unless the parent is
+    synced too, a power cut can lose the directory, and with it a data file that
+    an already durable version points to."""
+    store = LocalStore(tmp_path / "t")
+    synced = []
+    real = LocalStore._fsync_dir
+    monkeypatch.setattr(
+        LocalStore, "_fsync_dir", lambda self, d: (synced.append(d), real(self, d))[1]
+    )
+    store.put("data/day=1/zone=a/x.parquet", b"x")
+    for d in ("data/day=1/zone=a", "data/day=1", "data", ""):
+        assert store.root / d in synced, d
+    synced.clear()
+    store.put("data/day=1/zone=a/y.parquet", b"y")
+    assert synced == [store.root / "data/day=1/zone=a"]  # nothing new to sync above it

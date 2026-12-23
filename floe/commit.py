@@ -470,6 +470,7 @@ def run_commit(env: Env, op: Operation, *, max_attempts: int | None = None) -> C
             operation=op.name,
             attempts=attempt,
             error=type(e).__name__,
+            message=str(e),
         )
         raise
 
@@ -500,10 +501,19 @@ def _rebase(
     latest: TableMetadata,
 ) -> TableMetadata:
     """Validate ``op`` against every commit in (base, latest], back off, return the new base."""
-    concurrent = [
-        ConcurrentCommit(env, v, load_version(env, v))
-        for v in range(base.version + 1, latest.version + 1)
-    ]
+    try:
+        concurrent = [
+            ConcurrentCommit(env, v, load_version(env, v))
+            for v in range(base.version + 1, latest.version + 1)
+        ]
+    except NotFound as e:
+        # A sweep that listed leases before ours was written may have deleted
+        # metadata of a version we missed. What it did cannot be checked, so the
+        # commit is refused rather than rebased blindly.
+        raise CommitConflict(
+            f"cannot validate against versions {base.version + 1} to {latest.version}: "
+            "their metadata was removed"
+        ) from e
     op.validate(base, latest, concurrent)
     env.emit(
         "commit.retry",

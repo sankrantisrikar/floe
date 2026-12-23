@@ -38,7 +38,7 @@ class LocalStore:
         return self._p(path)
 
     def _write_tmp(self, final: Path, data: bytes) -> Path:
-        final.parent.mkdir(parents=True, exist_ok=True)
+        self._mkdir(final.parent)
         tmp = final.parent / f"{_TMP_PREFIX}{uuid.uuid4().hex}"
         with open(tmp, "wb") as f:
             f.write(data)
@@ -46,6 +46,21 @@ class LocalStore:
             if self.fsync:
                 os.fsync(f.fileno())
         return tmp
+
+    def _mkdir(self, d: Path) -> None:
+        """Create ``d`` and any missing parents, syncing the directory each one is an entry of.
+
+        ``put`` syncs the directory that holds the new file. A directory made
+        here is itself an entry in its parent, so without this a power cut could
+        lose a new partition directory that a durable version already points to.
+        """
+        missing = []
+        while not d.is_dir():
+            missing.append(d)
+            d = d.parent
+        for new in reversed(missing):
+            new.mkdir(exist_ok=True)
+            self._fsync_dir(new.parent)
 
     def _fsync_dir(self, d: Path) -> None:
         if not self.fsync:

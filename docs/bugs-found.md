@@ -33,6 +33,20 @@ Every entry is a real failure produced by a test in this repository, with the se
 - **Cause, in two parts.** In this run the error hit a manifest write before the claim, so the commit had not happened and raising was right; the test simply had no outcome class for it (a test gap). Looking at where else the error could surface showed a real library gap: in `claim`, after an ambiguous `put_if_absent`, a `TransientError` during the retry or the read-back escaped as is. That tells the caller "did not happen" when the pointer may already be in place, so a caller that retries would commit the same rows twice.
 - **Fix:** `claim` raises `AmbiguousError` for any failure after an ambiguous result, so a `TransientError` from a commit now always means it did not land. New tests `test_unresolvable_ambiguous_claim_is_reported_as_ambiguous` (landed and not landed) and `test_transient_failure_before_the_claim_means_not_committed` fail without the fix. The workloads now classify `TransientError` as a failed commit, and the history check confirms such commits are not visible. A new mutant restores the old `claim` and is caught.
 
+### 5. A commit could fail with `NotFound` instead of `CommitConflict` (found by review, December 23)
+
+- **Found by:** reading `run_commit` against DESIGN.md section 6.1, then reproducing it. Now `tests/test_gc.py::test_sweep_before_the_lease_is_visible_is_a_conflict_not_a_missing_file`.
+- **Symptom:** an append raised `NotFound: metadata/v00000003-...metadata.json`.
+- **Cause:** a writer loads its base version before it writes its lease. If other writers commit and an orphan sweep runs inside that gap, the sweep sees no lease and may delete the metadata of versions the writer still has to validate against. `_rebase` read them without handling the missing file. It takes a sweep with a very small `min_age_ms` and `keep_metadata`; the defaults (one hour, 20 versions) make it very unlikely. No data was lost and nothing was wrongly committed, but callers that retry on `CommitConflict` would not have retried.
+- **Why the random GC workload missed it:** it always sweeps with `keep_metadata=10**9`, so it never deletes committed metadata.
+- **Fix:** `_rebase` turns the missing metadata into `CommitConflict`: a commit that cannot be validated is refused.
+
+### 6. New partition directories were not synced to disk (found by review, December 23)
+
+- **Found by:** reading `LocalStore`. Now `tests/test_store.py::test_local_put_syncs_every_directory_it_creates`, which checks which directories are synced; no power cut was simulated.
+- **Cause:** `put` synced the directory holding the new file, but when it had just created that directory (the first file of a new partition) it did not sync the parent that lists it. After a power cut the version pointer could survive while the partition directory did not.
+- **Fix:** each directory `LocalStore` creates is followed by a sync of its parent. A limit remains on macOS, where `fsync` does not force the drive to empty its own cache; see Known limits in the README.
+
 ### Milestones 1 to 4
 
 The milestone 1 to 4 suites passed against the library on their first full runs and found no library bug at the time; bug 1 above sat in milestone 1 code until a milestone 5 test exercised it, and bug 4 sat in milestone 2 code until the 3,000-seed run. Every failure seen while building milestones 3 to 5 apart from bug 1 was a bug in a test (listed below under test weaknesses). That proves little on its own, so the suite's ability to find bugs is checked directly (next section).
@@ -95,6 +109,14 @@ All 15 mutants were caught by the full suite (run of 2026-12-18, settings as abo
 - **Fix:** the rollback writer now refreshes (each refresh is a scheduler yield point) until history exists. After the fix, the same 300 seeds gave 99 acknowledged rollbacks and 183 refused by conflict, and appends that raced a rollback were refused as the matrix requires.
 
 ## Found by hand
+
+### Time travel, diff and rollback never worked in the browser (milestone 7 code, found December 23)
+
+- **Found by:** reviewing the API before extending it. Reproduced by passing a real response through Node's `JSON.parse`: snapshot `485051007773969384` came back as `485051007773969400`, and the API answered 400 `SnapshotNotFound`.
+- **Cause:** snapshot ids are 62-bit integers and were sent as JSON numbers. JavaScript numbers are exact only up to 2^53, so nearly every id was rounded, and every request that named one failed: clicking a snapshot, comparing two, rolling back, and step 2 of the guided demo.
+- **Why the tests missed it:** `tests/test_api.py` parses JSON in Python, whose integers are exact. The library was never affected.
+- **Fix:** the API sends snapshot ids as strings. `test_snapshot_ids_survive_a_browser` converts every number in the responses to a double, as a browser does, and fails without the fix.
+- **Related:** the time-travel caption showed the snapshot's `sequence` as its version. They differ, because creating a table and changing its schema take a version but no snapshot. The caption now uses the version.
 
 ### The demo writers broke after a column rename (milestone 7 code, found in milestone 8)
 

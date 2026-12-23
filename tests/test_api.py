@@ -39,7 +39,7 @@ def test_views_match_library(client, ds):
     assert s["version"] == t.version
     assert s["rows"] == t.scan().count() == 1200
     snaps = c.get(f"/api/{ds}/snapshots").json()["snapshots"]
-    assert [x["snapshot_id"] for x in snaps] == [x.snapshot_id for x in t.metadata.snapshots]
+    assert [x["snapshot_id"] for x in snaps] == [str(x.snapshot_id) for x in t.metadata.snapshots]
     files = c.get(f"/api/{ds}/files", params={"snapshot_id": snaps[0]["snapshot_id"]}).json()
     assert files["rows"] == 300
     d = c.get(
@@ -58,6 +58,38 @@ def test_plan_counts_match_unpruned_scan(client, ds):
         p = c.get(f"/api/{ds}/plan", params={"filter": f}).json()
         assert p["matched_rows"] == t.scan(filter=f, prune=False).count(), f
         assert p["files_after_stats"] <= p["files_total"]
+
+
+def _as_browser(v):
+    """What JavaScript's JSON.parse does to a response: every number becomes a double."""
+    if isinstance(v, dict):
+        return {k: _as_browser(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_as_browser(x) for x in v]
+    if isinstance(v, int) and not isinstance(v, bool):
+        return int(float(v))
+    return v
+
+
+def test_snapshot_ids_survive_a_browser(client):
+    """Snapshot ids are 62-bit. As JSON numbers a browser rounds them, and every
+    time-travel, diff and rollback request then names a snapshot that does not exist."""
+    c, _ = client
+    body = c.get("/api/orders/snapshots").json()
+    assert _as_browser(body) == body
+    first, last = (body["snapshots"][i]["snapshot_id"] for i in (0, -1))
+    for path in (
+        f"/api/orders/files?snapshot_id={first}",
+        f"/api/orders/plan?snapshot_id={first}",
+        f"/api/orders/diff?from_id={first}&to_id={last}",
+        "/api/orders/summary",
+    ):
+        r = c.get(path)
+        assert r.status_code == 200, r.text
+        assert _as_browser(r.json()) == r.json(), path
+    r = c.post("/api/orders/rollback", json={"snapshot_id": last})
+    assert r.status_code == 200, r.text
+    assert _as_browser(r.json()) == r.json()
 
 
 def test_bad_filter_is_a_400(client):
