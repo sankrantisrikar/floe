@@ -182,7 +182,7 @@ export default function App() {
     <div className={demoOn ? "app with-demo" : "app"}>
       <header className="masthead">
         <h1>
-          Parquet Tables <span>Floe storage explorer</span>
+          Floe <span>storage explorer</span>
         </h1>
         {datasets.length > 1 && (
           <label className="picker">

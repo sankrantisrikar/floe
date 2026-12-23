@@ -1,12 +1,12 @@
-# Parquet Tables
+# Floe
 
 **A folder of Parquet files that behaves like a database table: atomic commits, safe concurrent writers, time travel and schema changes, tested by breaking it on purpose.**
 
-The library is called **Floe** (`import floe`). It is a small transactional table format written from first principles in Python, with a storage explorer to watch it work.
+Floe is a small transactional table format written from first principles in Python, with a storage explorer to watch it work.
 
 ![Two writers update the same row at the same moment. One claims the next version, the other is refused, and the diff shows the one cell that changed.](docs/media/demo.gif)
 
-This is an excerpt from a recording of the real explorer. [Watch the full 77-second tour (MP4)](docs/media/demo.mp4), or run it yourself with `make demo`.
+This is an excerpt from a recording of the real explorer. [Watch the full 77-second tour (MP4)](docs/media/demo.mp4), [click through a recorded run](https://sankrantisrikar.github.io/floe/) (a replay of saved answers, with nothing running behind it), or run the real thing with `make demo`.
 
 ![The storage explorer: commit timeline on the left, and a claim map of six writers competing for versions, one winner per version](docs/media/explorer-light.png)
 
