@@ -110,6 +110,28 @@ def test_expire_by_age():
     assert t.expire_snapshots(older_than_ms=cutoff, retain_last=1) is None
 
 
+def test_rollback_rebases_over_an_expiry_that_kept_its_target():
+    """Expiry changes no rows, so it does not invalidate a rollback whose target survives."""
+    store, t = new_table(n=4)
+    target = t.snapshots()[2]
+    done = []
+
+    def expire_first(op, path):
+        if op == "put_if_absent" and path.startswith("log/v") and not done:
+            done.append(1)
+            store.hook = None
+            Table.load(store, clock=store.clock, seed=5).expire_snapshots(retain_last=2)
+        return None
+
+    store.hook = expire_first
+    try:
+        r = t.rollback_to(target.snapshot_id)
+    finally:
+        store.hook = None
+    assert r.attempts == 2
+    assert Table.load(store).scan().count() == 30
+
+
 def test_rollback_to_expired_snapshot_conflicts():
     from floe import CommitConflict
 

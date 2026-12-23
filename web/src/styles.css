@@ -881,3 +881,9 @@ ins {
     justify-content: flex-end;
   }
 }
+
+/* The tour runs the writers itself; hiding its controls keeps the result above the bar. */
+.with-demo .lab-controls,
+.with-demo .log {
+  display: none;
+}
