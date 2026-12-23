@@ -135,6 +135,21 @@ def baseline() -> None:
     print()
 
 
+def breakdown() -> None:
+    b = load("bench-breakdown.json")
+    print(
+        f"**Where a Floe query spends its time** (`results/bench-breakdown.json`, medians of {b['reps']})\n"
+    )
+    print("| Query | Files read | Open the table | Plan | Read and filter files | Run the SQL |")
+    print("|---|---|---|---|---|---|")
+    for q in b["queries"]:
+        print(
+            f"| {q['name']} | {q['files_read']} | {q['open_ms']} ms | {q['plan_ms']} ms "
+            f"| {q['read_ms']} ms | {q['sql_ms']} ms |"
+        )
+    print()
+
+
 def mutants() -> None:
     lines = (R / "mutation-check.txt").read_text().splitlines()
     rows = [re.match(r"(CAUGHT|SURVIVED)\s+(\S+): (\d+) failing", x) for x in lines]
@@ -210,7 +225,7 @@ def summary() -> None:
 
 BLOCKS = {
     f.__name__: f
-    for f in (summary, tests, mutants, baseline, commits, planning, skipping, compaction)
+    for f in (summary, tests, mutants, baseline, breakdown, commits, planning, skipping, compaction)
 } | {"environment": environment}
 
 
