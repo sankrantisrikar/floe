@@ -430,8 +430,8 @@ summary {
   background:
     linear-gradient(90deg, var(--sheet) 30%, transparent) 0 0 / 36px 100% local,
     linear-gradient(270deg, var(--sheet) 30%, transparent) 100% 0 / 36px 100% local,
-    linear-gradient(90deg, rgb(0 0 0 / 0.22), transparent) 0 0 / 12px 100% scroll,
-    linear-gradient(270deg, rgb(0 0 0 / 0.22), transparent) 100% 0 / 12px 100% scroll;
+    linear-gradient(90deg, rgb(0 0 0 / 0.22), transparent) 0 50% / 12px calc(100% - 6px) scroll,
+    linear-gradient(270deg, rgb(0 0 0 / 0.22), transparent) 100% 50% / 12px calc(100% - 6px) scroll;
   background-repeat: no-repeat;
 }
 .data {
