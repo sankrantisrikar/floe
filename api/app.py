@@ -15,6 +15,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -22,7 +23,7 @@ import time
 from collections import deque
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pyarrow as pa
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -45,6 +46,7 @@ from floe import (
 )
 from floe.datasets import DATASETS, Dataset
 from floe.gc import commit_id_of
+from floe.rowdiff import row_diff
 from floe.schema import Schema
 from floe.store import FaultyStore
 
@@ -263,6 +265,23 @@ def diff(name: str, from_id: int, to_id: int):
     return ok(inspect.diff(table(name), from_id, to_id))
 
 
+@app.get("/api/{name}/row-diff")
+def rows_changed(name: str, from_id: int, to_id: int, limit: int = 50):
+    """Rows added, removed and changed between two snapshots, plus the schema change."""
+    ds = dataset(name)
+    t = table(name)
+    # The key keeps its column id through renames; a dropped key means no pairing.
+    kid = Schema.from_arrow(ds.schema).by_name(ds.key).id
+    key = t.schema.find_id(kid)
+    if to_id != t.metadata.current_snapshot_id:
+        key = t.metadata.schema_by_id(t.metadata.snapshot_by_id(to_id).schema_id).find_id(kid)
+    try:
+        d = row_diff(t, from_id, to_id, [key.name] if key else [], limit=min(limit, 500))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return ok(d)
+
+
 @app.get("/api/{name}/schemas")
 def schemas(name: str):
     return ok(inspect.schemas(table(name)))
@@ -292,12 +311,20 @@ def plan(name: str, filter: str = "", snapshot_id: int | None = None, prune: boo
 
 @app.get("/api/results")
 def results():
-    out: dict[str, Any] = {"test_report": None, "benchmarks": {}}
+    out: dict[str, Any] = {"test_report": None, "benchmarks": {}, "mutants": []}
     report = RESULTS_DIR / "test-report.json"
     if report.exists():
         out["test_report"] = json.loads(report.read_text())
     for f in sorted(RESULTS_DIR.glob("bench-*.json")):
         out["benchmarks"][f.stem] = json.loads(f.read_text())
+    mutants = RESULTS_DIR / "mutation-check.txt"
+    if mutants.exists():
+        out["mutants"] = [
+            {"name": m[2], "caught": m[1] == "CAUGHT", "failing_tests": int(m[3])}
+            for m in re.finditer(
+                r"^(CAUGHT|SURVIVED)\s+(\S+): (\d+) failing", mutants.read_text(), re.M
+            )
+        ]
     return ok(out)
 
 
@@ -444,6 +471,143 @@ def gc(name: str, body: GcBody | None = None):
     return ok(table(name).remove_orphans(min_age_ms=(body or GcBody()).min_age_ms).to_dict())
 
 
+class Trace:
+    """Commit events of one lab run, in order, with milliseconds since it began."""
+
+    def __init__(self) -> None:
+        self._t0 = time.perf_counter()
+        self._lock = threading.Lock()
+        self.events: list[dict[str, Any]] = []
+
+    def listener(self, writer: str):
+        def emit(kind: str, data: dict[str, Any]) -> None:
+            with self._lock:
+                ms = round((time.perf_counter() - self._t0) * 1000, 2)
+                self.events.append({"writer": writer, "kind": kind, "ms": ms, **data})
+
+        return emit
+
+
+def load_traced(name: str, store: Any, trace: Trace, writer: str) -> Table:
+    return Table.load(store, listeners=[BUS.listener(name), trace.listener(writer)])
+
+
+class RaceBody(BaseModel):
+    scenario: Literal["same_row", "appends"] = "same_row"
+
+
+@app.post("/api/{name}/lab/race")
+def lab_race(name: str, body: RaceBody):
+    """Two real threads that build on the same version and claim the next one together.
+
+    Each writer's store waits just before its first claim until the other writer
+    is there too, so both have done their work against the same base. The store
+    then decides who wins; nothing about the outcome is scripted.
+
+    ``same_row``: both update one row to different values. The loser's update was
+    computed from a row that no longer exists, so it must be refused.
+    ``appends``: both add rows. The loser rebases and lands on the next version.
+    """
+    ds = dataset(name)
+    base = table(name)
+    trace = Trace()
+    barrier = threading.Barrier(2)
+    target: dict[str, Any] | None = None
+
+    def meet() -> Any:
+        waited: list[int] = []
+
+        def hook(op: str, path: str) -> None:
+            if op == "put_if_absent" and path.startswith("log/") and not waited:
+                waited.append(1)
+                try:
+                    barrier.wait(timeout=5)
+                except threading.BrokenBarrierError:
+                    pass  # the other writer failed before its claim; carry on alone
+            return None
+
+        return hook
+
+    if body.scenario == "same_row":
+        ids = Schema.from_arrow(ds.schema)
+        key = base.schema.find_id(ids.by_name(ds.key).id)
+        # The first column whose value can be raised: fare, amount, total, ...
+        measure = next(
+            (
+                f
+                for n in ("fare", "amount", "total")
+                if (o := ids.find_name(n)) and (f := base.schema.find_id(o.id))
+            ),
+            None,
+        )
+        if key is None or measure is None:
+            raise HTTPException(409, "this race needs the key and amount columns; reset the table")
+        rows = base.query(
+            f'SELECT * FROM t WHERE "{measure.name}" IS NOT NULL ORDER BY "{key.name}" LIMIT 1'
+        ).to_pylist()
+        if not rows:
+            raise HTTPException(409, "the table has no rows to update; reset it")
+        old = rows[0]
+        target = {
+            "key": {key.name: old[key.name]},
+            "column": measure.name,
+            "before": old[measure.name],
+            "writes": {},
+        }
+
+    results: dict[str, dict[str, Any]] = {}
+
+    def work(writer: str, i: int) -> None:
+        t = load_traced(name, FaultyStore(store_for(name), meet()), trace, writer)
+        try:
+            if target is not None:
+                new = old[target["column"]] + 10 * (i + 1)
+                new = round(new, 2)
+                target["writes"][writer] = new
+                r = t.upsert([{**old, target["column"]: new}], key.name)
+            else:
+                start = next_keys(name, 100)
+                r = t.append(
+                    conform(t, ds, ds.generate(start, 100, seed=start)), detail={"writer": writer}
+                )
+            results[writer] = {
+                "outcome": "committed",
+                "version": r.version,
+                "snapshot_id": r.snapshot_id,
+                "attempts": r.attempts,
+            }
+        except CommitConflict as e:
+            results[writer] = {"outcome": "refused", "reason": str(e)}
+
+    rows_before = base.scan().count()
+    threads = [
+        threading.Thread(target=work, args=(w, i), name=w)
+        for i, w in enumerate(("writer-a", "writer-b"))
+    ]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    after = table(name)
+    if target is not None:
+        k, v = next(iter(target["key"].items()))
+        now = after.query(f'SELECT "{target["column"]}" AS v FROM t WHERE "{k}" = {int(v)}')
+        target["after"] = now.column("v").to_pylist()
+    return ok(
+        {
+            "scenario": body.scenario,
+            "base_version": base.version,
+            "base_snapshot_id": str(base.metadata.current_snapshot_id),
+            "version": after.version,
+            "rows_before": rows_before,
+            "rows_after": after.scan().count(),
+            "row": target,
+            "writers": results,
+            "events": trace.events,
+        }
+    )
+
+
 class WritersBody(BaseModel):
     writers: int = Field(4, ge=1, le=16)
     commits: int = Field(5, ge=1, le=50)
@@ -457,10 +621,11 @@ def lab_writers(name: str, body: WritersBody):
     counts = {"acked": 0, "failed": 0}
     lock = threading.Lock()
     attempts: list[int] = []
-    seq0 = BUS.last
+    trace = Trace()
+    base_version = table(name).version
 
     def worker(w: int) -> None:
-        t = table(name)
+        t = load_traced(name, store_for(name), trace, f"writer-{w}")
         for _ in range(body.commits):
             start = next_keys(name, body.rows)
             try:
@@ -483,7 +648,7 @@ def lab_writers(name: str, body: WritersBody):
     for th in threads:
         th.join()
     elapsed = time.perf_counter() - t0
-    evs = [e for e in BUS.since(seq0) if e["dataset"] == name]
+    evs = trace.events
     return ok(
         {
             **counts,
@@ -493,7 +658,9 @@ def lab_writers(name: str, body: WritersBody):
             "conflicts": sum(e["kind"] == "commit.conflict" for e in evs),
             "retries": sum(e["kind"] == "commit.retry" for e in evs),
             "max_attempts": max(attempts, default=0),
+            "base_version": base_version,
             "version": table(name).version,
+            "events": evs,
         }
     )
 

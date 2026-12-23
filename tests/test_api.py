@@ -120,6 +120,68 @@ def test_writers_and_crash(client):
             assert (x["outcome"] == "new") == (n1 == n0 + 5)
 
 
+def claims(events):
+    """version -> writers whose claim on it succeeded, and lost."""
+    won, lost = {}, {}
+    for e in events:
+        if e["kind"] == "commit.success":
+            won.setdefault(e["version"], []).append(e["writer"])
+        elif e["kind"] == "commit.conflict":
+            lost.setdefault(e["version"], []).append(e["writer"])
+    return won, lost
+
+
+@pytest.mark.parametrize("ds", ["trips", "payments", "orders"])
+def test_race_on_one_row_keeps_exactly_one_update(client, ds):
+    c, _ = client
+    for _ in range(5):
+        r = c.post(f"/api/{ds}/lab/race", json={"scenario": "same_row"})
+        assert r.status_code == 200, r.text
+        x = r.json()
+        by = {v["outcome"]: (w, v) for w, v in x["writers"].items()}
+        assert set(by) == {"committed", "refused"}, x["writers"]
+        winner = by["committed"][0]
+        assert x["version"] == x["base_version"] + 1
+        assert x["row"]["after"] == [x["row"]["writes"][winner]]  # the winner's value, once
+        assert "already removed" in by["refused"][1]["reason"]
+        won, lost = claims(x["events"])
+        v = x["base_version"] + 1
+        assert won == {v: [winner]} and lost == {v: [by["refused"][0]]}
+        d = c.get(
+            f"/api/{ds}/row-diff",
+            params={"from_id": x["base_snapshot_id"], "to_id": by["committed"][1]["snapshot_id"]},
+        ).json()
+        assert (d["added"], d["removed"], d["changed"]) == (0, 0, 1)
+        (cell,) = d["changed_rows"][0]["cells"]
+        assert cell["column"] == x["row"]["column"]
+        assert (cell["before"], cell["after"]) == (x["row"]["before"], x["row"]["after"][0])
+
+
+def test_race_of_appends_lands_both(client):
+    c, _ = client
+    x = c.post("/api/payments/lab/race", json={"scenario": "appends"}).json()
+    assert {v["outcome"] for v in x["writers"].values()} == {"committed"}
+    assert sorted(v["attempts"] for v in x["writers"].values()) == [1, 2]
+    assert x["rows_after"] == x["rows_before"] + 200
+    won, lost = claims(x["events"])
+    assert all(len(w) == 1 for w in won.values()) and len(won) == 2 and len(lost) == 1
+
+
+def test_writer_trace_has_one_winner_per_version(client):
+    c, _ = client
+    x = c.post("/api/orders/lab/writers", json={"writers": 6, "commits": 4, "rows": 5}).json()
+    won, _ = claims(x["events"])
+    assert sorted(won) == list(range(x["base_version"] + 1, x["version"] + 1))
+    assert all(len(w) == 1 for w in won.values())
+
+
+def test_row_diff_direction_is_checked(client):
+    c, _ = client
+    s = c.get("/api/orders/snapshots").json()["snapshots"]
+    p = {"from_id": s[-1]["snapshot_id"], "to_id": s[0]["snapshot_id"]}
+    assert c.get("/api/orders/row-diff", params=p).status_code == 400
+
+
 def test_schema_drop_and_readd_starts_empty(client):
     c, _ = client
     r = c.post("/api/trips/schema", json={"steps": [["drop", "tip"], ["add", "tip", "double"]]})
@@ -132,6 +194,8 @@ def test_schema_drop_and_readd_starts_empty(client):
 
 def test_compact_expire_gc(client):
     c, root = client
+    # A fresh table: writers that lost races in other tests leave real orphans.
+    c.post("/api/demo/reset?dataset=payments", json={"batches": 4, "rows": 300})
     rows = Table.load(LocalStore(root / "payments")).scan().count()
     assert c.post("/api/payments/compact", json={}).status_code == 200
     r = c.post("/api/payments/expire", json={"retain_last": 1}).json()
@@ -144,6 +208,7 @@ def test_results_endpoint(client):
     c, _ = client
     r = c.get("/api/results").json()
     assert "test_report" in r and "benchmarks" in r
+    assert r["mutants"] and {"name", "caught", "failing_tests"} == set(r["mutants"][0])
 
 
 def test_generators_follow_schema_changes(client):
