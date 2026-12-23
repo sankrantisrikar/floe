@@ -1,0 +1,42 @@
+{
+  "benchmark": "breakdown",
+  "generated_at": "2026-12-23T18:14:45+00:00",
+  "git_commit": "b0bd20e",
+  "load_at_start": 2.7,
+  "git_dirty": false,
+  "hardware": {
+    "os": "macOS 27.0.1",
+    "machine": "arm64",
+    "cpu_count": 10,
+    "cpu": "Apple M4",
+    "memory_gb": 16,
+    "disk": "SSD, APFS"
+  },
+  "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
+  "versions": {
+    "python": "3.13.5",
+    "pyarrow": "26.0.1",
+    "duckdb": "2.0.1"
+  },
+  "seed": 7,
+  "dataset": "trips",
+  "reps": 15,
+  "queries": [
+    {
+      "name": "Aggregate all 200,000 rows",
+      "files_read": 200,
+      "open_ms": 0.76,
+      "plan_ms": 6.31,
+      "read_ms": 32.61,
+      "sql_ms": 10.76
+    },
+    {
+      "name": "Read 500 rows by id range",
+      "files_read": 1,
+      "open_ms": 0.75,
+      "plan_ms": 6.53,
+      "read_ms": 7.91,
+      "sql_ms": 6.72
+    }
+  ]
+}

@@ -1,7 +1,9 @@
 {
   "benchmark": "compaction-orders",
-  "generated_at": "2026-12-18T17:37:12+00:00",
-  "git_commit": "7c4c6ed",
+  "generated_at": "2026-12-23T18:14:11+00:00",
+  "git_commit": "99eba65",
+  "load_at_start": 3.4,
+  "git_dirty": false,
   "hardware": {
     "os": "macOS 27.0.1",
     "machine": "arm64",
@@ -12,7 +14,7 @@
   },
   "hardware_line": "Apple M4, 10 cores, 16 GB RAM, macOS 27.0.1, local SSD, APFS",
   "versions": {
-    "python": "3.12.16",
+    "python": "3.13.5",
     "pyarrow": "26.0.1",
     "duckdb": "2.0.1"
   },
@@ -25,10 +27,10 @@
   "reps": 7,
   "files_before": 434,
   "files_after": 35,
-  "query_ms_before": 81.19,
-  "query_ms_after": 15.64,
-  "speedup": 5.19,
-  "compaction_s": 0.17,
+  "query_ms_before": 83.86,
+  "query_ms_after": 16.97,
+  "speedup": 4.94,
+  "compaction_s": 0.18,
   "compaction_detail": {
     "bins": 35,
     "input_files": 434,

@@ -337,6 +337,7 @@ Each benchmark writes a JSON file under `results/` that includes the hardware (`
 | Planning time at 1K, 10K, 100K files | Tables of that many real 10-row Parquet files, written 1,000 per commit, partitioned by day over 100 days; planning timed cold (fresh handle) and warm, with and without a one-day filter |
 | Share of files skipped | Fixed set of selective queries on partitioned and unpartitioned copies of the same data |
 | Append and query time against a plain folder of Parquet files | 200 appends of 1,000 rows to each side, interleaved, fsync on; DuckDB with one thread reads the folder with a glob, Floe through a fresh handle |
+| Where a query spends its time | The same table and queries; open, plan, read and SQL timed apart |
 | Query time before and after compaction | Table built from many small appends, timed with DuckDB, then compacted and timed again |
 | Metadata size share | Bytes under `metadata/` and `log/` over bytes under `data/` |
 

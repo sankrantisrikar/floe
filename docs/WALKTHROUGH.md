@@ -54,9 +54,9 @@ Expiry is a commit that removes snapshots from metadata; after it lands, files r
 - `tests/test_model.py` is a Hypothesis state machine that drives Floe and the oracle with the same operations, crashes included, and compares every snapshot.
 - `floe/sim/scheduler.py` runs threads one at a time in an order chosen by a seeded RNG, on the in-memory store with injected crashes, transient errors, ambiguous results and delays. Any failure prints its seed and replays exactly.
 - `tests/mutants.py` holds 15 deliberately broken versions of Floe, each removing one safety rule. `make mutants` runs the suite against each; all 15 are caught (`results/mutation-check.txt`).
-- `docs/bugs-found.md` lists the four real library bugs the tests found, with seeds, plus one found by hand and one found by the benchmarks.
+- `docs/bugs-found.md` lists six library bugs (four found by the tests, with seeds, and two by reviewing the design against the code), the bugs of the demo itself, and one weakness found by the benchmarks.
 
-The **Evidence** view shows the last real `make test` run, read from `results/test-report.json`.
+The **Evidence** view shows the last committed test run, read from `results/test-report.json`.
 
 ## Five questions a senior engineer will ask
 
@@ -70,7 +70,7 @@ For real work, you should. Floe exists to show the mechanisms end to end in code
 Two ways. They did catch real ones (docs/bugs-found.md: bugs 2 and 3 are race conditions, bug 4 only appeared at 3,000 seeds), each with a replayable seed. And the mutation check removes one safety rule at a time and confirms the suite fails each time. That shows the tests are sensitive to the rules I thought of; it cannot show there is no rule I missed.
 
 **4. "Where does it fall over?"**
-Contention: every writer retries against one version counter, and a rebase re-reads the metadata of each version it missed, so throughput stops scaling past a few writers (see the commit benchmark in the README). Metadata: manifests are JSON (ADR-002), so planning time grows with file count; the README shows the measured curve. Row-level operations are copy-on-write only, so a delete of one row rewrites a whole file. Single machine only.
+Contention: every writer retries against one version counter, and a rebase re-reads the metadata of each version it missed, so throughput stops scaling past a few writers (see docs/benchmarks.md). Metadata: manifests are JSON (ADR-002), so planning time grows with file count; docs/benchmarks.md shows the measured curve. Row-level operations are copy-on-write only, so a delete of one row rewrites a whole file. Single machine only.
 
 **5. "What would you do next?"**
 Merge-on-read delete files so small deletes stop rewriting files; a binary manifest format and manifest merging to keep planning flat at large file counts; partition evolution; and a run against a real object store with conditional writes to measure the ambiguous-result path for real.
